@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/providers.dart';
 import '../../core/storage/access_code.dart';
 import '../stealth/stealth_gate.dart';
+import '../workspace/workspace_screen.dart';
 import 'privacy_settings.dart';
 
 /// The user-facing privacy control panel. Every toggle persists to Supabase (RLS: own row
@@ -174,6 +175,15 @@ class _PrivacyScreenState extends ConsumerState<PrivacyScreen> {
                   subtitle: const Text('Hide content in screenshots and recents'),
                   value: s.blockScreenshots,
                   onChanged: (v) => _update(s.copyWith(blockScreenshots: v)),
+                ),
+                const _Section('Workspace'),
+                ListTile(
+                  leading: const Icon(Icons.workspaces_outline),
+                  title: const Text('Workspace & members'),
+                  subtitle: const Text('See your workspace, people in it, and create invites'),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const WorkspaceScreen()),
+                  ),
                 ),
                 const _Section('Access'),
                 ListTile(

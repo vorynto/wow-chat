@@ -8,6 +8,7 @@ import '../features/chat/chat_repository.dart';
 import '../features/chat/group_repository.dart';
 import '../features/calls/call_service.dart';
 import '../features/gallery/gallery_repository.dart';
+import '../features/workspace/workspace_repository.dart';
 
 final supabaseServiceProvider = Provider((_) => SupabaseService.instance);
 
@@ -26,6 +27,9 @@ final groupRepositoryProvider =
     Provider((ref) => GroupRepository(ref.watch(supabaseServiceProvider)));
 
 final galleryRepositoryProvider = Provider((_) => GalleryRepository());
+
+final workspaceRepositoryProvider =
+    Provider((ref) => WorkspaceRepository(ref.watch(supabaseServiceProvider)));
 
 /// Single CallService for the session (holds the active call + signal listener).
 final callServiceProvider = Provider<CallService>((ref) {
