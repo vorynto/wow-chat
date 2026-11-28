@@ -16,34 +16,64 @@ class KeyManager {
   static const _identityKeyName = 'signal_identity_keypair';
   static const _registrationIdName = 'signal_registration_id';
 
-  /// First-run setup: create identity + registration id, a signed prekey, and a batch of
-  /// one-time prekeys; persist locally and publish the public bundle.
+  static const _signedPreKeyId = 0;
+
+  /// Idempotent, self-healing: generates the identity + prekeys on first run, and ALWAYS makes
+  /// sure the public bundle is on the server. If a previous publish failed (so other users see
+  /// "no registered device"), this re-publishes from the persisted keys next time it runs.
   Future<void> ensureRegistered({required String deviceId, int oneTimeCount = 100}) async {
-    final already = await _store.read(_identityKeyName);
-    if (already != null) return;
+    final hasIdentity = (await _store.read(_identityKeyName)) != null;
 
-    final identityKeyPair = generateIdentityKeyPair();
-    final registrationId = generateRegistrationId(false);
+    if (!hasIdentity) {
+      final identityKeyPair = generateIdentityKeyPair();
+      final registrationId = generateRegistrationId(false);
+      await _store.write(_identityKeyName, base64.encode(identityKeyPair.serialize()));
+      await _store.write(_registrationIdName, registrationId.toString());
 
-    // Persist the private identity material locally (base64 of the serialized pair).
-    await _store.write(_identityKeyName, base64.encode(identityKeyPair.serialize()));
-    await _store.write(_registrationIdName, registrationId.toString());
+      await CryptoEngine.instance.ensureReady(_supabase);
+      final store = CryptoEngine.instance.store;
+      final signedPreKey = generateSignedPreKey(identityKeyPair, _signedPreKeyId);
+      await store.storeSignedPreKey(signedPreKey.id, signedPreKey);
+      for (final pk in generatePreKeys(0, oneTimeCount)) {
+        await store.storePreKey(pk.id, pk);
+      }
+    } else {
+      await CryptoEngine.instance.ensureReady(_supabase);
+    }
 
-    final signedPreKey = generateSignedPreKey(identityKeyPair, 0);
-    final oneTimePreKeys = generatePreKeys(0, oneTimeCount);
+    await _ensurePublished(deviceId: deviceId, oneTimeCount: oneTimeCount);
+  }
 
-    // Persist the PRIVATE prekey material into the (now SQLCipher-backed) Signal store so the
-    // receiver side of X3DH can complete when someone sends us a PreKey message.
-    await CryptoEngine.instance.ensureReady(_supabase);
+  /// Publish the public bundle if the server has no record for this device. Safe to call on
+  /// every startup; it no-ops when keys are already present.
+  Future<void> _ensurePublished({required String deviceId, required int oneTimeCount}) async {
+    final userId = _supabase.currentUser?.id;
+    if (userId == null) return;
+    final db = _supabase.client;
+
+    final existing = await db
+        .from('device_keys')
+        .select('id')
+        .eq('user_id', userId)
+        .eq('device_id', deviceId)
+        .maybeSingle();
+    if (existing != null) return; // already published
+
+    final identityKeyPair = await loadIdentity();
+    final regId = int.tryParse(await _store.read(_registrationIdName) ?? '') ?? generateRegistrationId(false);
     final store = CryptoEngine.instance.store;
-    await store.storeSignedPreKey(signedPreKey.id, signedPreKey);
+    final signedPreKey = await store.loadSignedPreKey(_signedPreKeyId);
+
+    // Fresh one-time prekeys for the re-publish, with a non-colliding start id.
+    final start = DateTime.now().millisecondsSinceEpoch % 700000 + 1;
+    final oneTimePreKeys = generatePreKeys(start, oneTimeCount);
     for (final pk in oneTimePreKeys) {
       await store.storePreKey(pk.id, pk);
     }
 
     await _publishBundle(
       deviceId: deviceId,
-      registrationId: registrationId,
+      registrationId: regId,
       identityKeyPair: identityKeyPair,
       signedPreKey: signedPreKey,
       oneTimePreKeys: oneTimePreKeys,

@@ -7,6 +7,7 @@ import '../chat/models.dart';
 import '../chat/new_chat_screen.dart';
 import '../chat/new_group_screen.dart';
 import '../chat/group_chat_screen.dart';
+import '../chat/chat_screen.dart';
 import '../calls/call_service.dart';
 import '../calls/call_screen.dart';
 import '../gallery/gallery_screen.dart';
@@ -37,6 +38,8 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     _calls!.state.addListener(_onCallState);
     // Process incoming group sender-key distributions as they arrive.
     ref.read(groupRepositoryProvider).startSkdmListener();
+    // Self-heal: make sure our public key bundle is published (covers a prior failed publish).
+    ref.read(authServiceProvider).ensureKeysIfOnboarded();
   }
 
   void _onCallState() {
@@ -108,12 +111,35 @@ class _ChatsTab extends ConsumerWidget {
                 leading: CircleAvatar(child: Icon(c.isGroup ? Icons.group : Icons.lock)),
                 title: Text(c.isGroup ? 'Group' : 'Direct chat'),
                 subtitle: Text('Encrypted • ${c.createdAt.toLocal()}'),
-                onTap: c.isGroup
-                    ? () => Navigator.of(context).push(MaterialPageRoute(
-                          builder: (_) => GroupChatScreen(conversationId: c.id, title: 'Group'),
-                        ))
-                    // Opening a 1:1 needs the peer's device; use New chat for now.
-                    : null,
+                onTap: () async {
+                  if (c.isGroup) {
+                    Navigator.of(context).push(MaterialPageRoute(
+                      builder: (_) => GroupChatScreen(conversationId: c.id, title: 'Group'),
+                    ));
+                    return;
+                  }
+                  final messenger = ScaffoldMessenger.of(context);
+                  final navigator = Navigator.of(context);
+                  try {
+                    final peer = await ref.read(chatRepositoryProvider).conversationPeer(c.id);
+                    if (peer == null || peer.deviceId == null) {
+                      messenger.showSnackBar(const SnackBar(
+                        content: Text('Can’t open yet — the other person needs to open the app once.'),
+                      ));
+                      return;
+                    }
+                    navigator.push(MaterialPageRoute(
+                      builder: (_) => ChatScreen(
+                        conversationId: c.id,
+                        otherUserId: peer.userId,
+                        otherDeviceId: peer.deviceId!,
+                        title: '@${peer.handle}',
+                      ),
+                    ));
+                  } catch (e) {
+                    messenger.showSnackBar(SnackBar(content: Text('Could not open chat: $e')));
+                  }
+                },
               );
             },
           );

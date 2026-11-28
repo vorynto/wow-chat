@@ -43,6 +43,22 @@ class ChatRepository {
     return row?['device_id'] as String?;
   }
 
+  /// The other participant of a 1:1 conversation (for reopening from the chat list).
+  Future<({String userId, String handle, String? deviceId})?> conversationPeer(
+      String conversationId) async {
+    final me = _supabase.currentUser!.id;
+    final rows = await _db
+        .from('conversation_members')
+        .select('user_id')
+        .eq('conversation_id', conversationId)
+        .neq('user_id', me);
+    if ((rows as List).isEmpty) return null;
+    final otherId = rows.first['user_id'] as String;
+    final prof = await _db.from('profiles').select('handle').eq('id', otherId).maybeSingle();
+    final device = await primaryDeviceId(otherId);
+    return (userId: otherId, handle: prof?['handle'] as String? ?? 'user', deviceId: device);
+  }
+
   /// List conversations the caller is a member of.
   Future<List<Conversation>> listConversations() async {
     final rows = await _db
