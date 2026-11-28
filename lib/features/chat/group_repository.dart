@@ -27,22 +27,12 @@ class GroupRepository {
   SupabaseClient get _db => _supabase.client;
 
   Future<String> createGroup(String title, List<String> memberIds) async {
-    final me = _supabase.currentUser!.id;
-    final tenantId = await _supabase.currentTenantId();
-    final conv = await _db
-        .from('conversations')
-        .insert({'tenant_id': tenantId, 'is_group': true, 'created_by': me})
-        .select('id')
-        .single();
-    final convId = conv['id'] as String;
-
-    final rows = [
-      {'conversation_id': convId, 'tenant_id': tenantId, 'user_id': me, 'role': 'admin'},
-      for (final m in memberIds)
-        {'conversation_id': convId, 'tenant_id': tenantId, 'user_id': m, 'role': 'member'},
-    ];
-    await _db.from('conversation_members').insert(rows);
-    return convId;
+    // Atomic create via SECURITY DEFINER RPC (see create_conversation migration).
+    final id = await _db.rpc('create_conversation', params: {
+      'p_is_group': true,
+      'p_member_ids': memberIds,
+    });
+    return id as String;
   }
 
   Future<List<String>> _memberIds(String conversationId) async {

@@ -52,23 +52,15 @@ class ChatRepository {
     return (rows as List).map((r) => Conversation.fromRow(r)).toList();
   }
 
-  /// Start (or return) a 1:1 conversation with another member of the tenant.
+  /// Start a 1:1 conversation with another member of the tenant. Uses a SECURITY DEFINER RPC
+  /// so the conversation + membership are created atomically (and the id is returned even
+  /// though conversations RLS requires membership to read).
   Future<String> startDirectConversation(String otherUserId) async {
-    final me = _supabase.currentUser!.id;
-    final tenantId = await _supabase.currentTenantId();
-
-    final conv = await _db
-        .from('conversations')
-        .insert({'tenant_id': tenantId, 'is_group': false, 'created_by': me})
-        .select('id')
-        .single();
-    final convId = conv['id'] as String;
-
-    await _db.from('conversation_members').insert([
-      {'conversation_id': convId, 'tenant_id': tenantId, 'user_id': me, 'role': 'admin'},
-      {'conversation_id': convId, 'tenant_id': tenantId, 'user_id': otherUserId, 'role': 'member'},
-    ]);
-    return convId;
+    final id = await _db.rpc('create_conversation', params: {
+      'p_is_group': false,
+      'p_member_ids': [otherUserId],
+    });
+    return id as String;
   }
 
   /// Core send: encrypt a structured [content] envelope and insert the message.

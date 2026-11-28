@@ -34,25 +34,31 @@ class NewChatScreen extends ConsumerWidget {
                 subtitle: Text('@$handle'),
                 onTap: () async {
                   final otherId = c['id'] as String;
-                  final deviceId = await repo.primaryDeviceId(otherId);
-                  if (deviceId == null) {
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('That user has no registered device yet.')),
-                      );
+                  final messenger = ScaffoldMessenger.of(context);
+                  final navigator = Navigator.of(context);
+                  try {
+                    final deviceId = await repo.primaryDeviceId(otherId);
+                    if (deviceId == null) {
+                      messenger.showSnackBar(const SnackBar(
+                        content: Text(
+                          'That user hasn’t set up their encryption keys yet — ask them to '
+                          'open the app once, then try again.',
+                        ),
+                      ));
+                      return;
                     }
-                    return;
+                    final convId = await repo.startDirectConversation(otherId);
+                    navigator.pushReplacement(MaterialPageRoute(
+                      builder: (_) => ChatScreen(
+                        conversationId: convId,
+                        otherUserId: otherId,
+                        otherDeviceId: deviceId,
+                        title: '@$handle',
+                      ),
+                    ));
+                  } catch (e) {
+                    messenger.showSnackBar(SnackBar(content: Text('Could not open chat: $e')));
                   }
-                  final convId = await repo.startDirectConversation(otherId);
-                  if (!context.mounted) return;
-                  Navigator.of(context).pushReplacement(MaterialPageRoute(
-                    builder: (_) => ChatScreen(
-                      conversationId: convId,
-                      otherUserId: otherId,
-                      otherDeviceId: deviceId,
-                      title: '@$handle',
-                    ),
-                  ));
                 },
               );
             },
