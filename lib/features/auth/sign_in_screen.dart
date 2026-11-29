@@ -6,8 +6,13 @@ import 'package:flutter_animate/flutter_animate.dart';
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 
-/// Create an account (or sign in) with email + a one-time code. No password.
-/// Entering a new email creates the account; the emailed code verifies it.
+enum _Mode { login, signup, otp }
+
+/// Account access:
+///  - login: email + password (returning users).
+///  - signup: email + password, verified ONCE by an email OTP; the password is then set so
+///    future logins use it.
+///  - otp: one-time email code (for accounts created before passwords existed).
 class SignInScreen extends ConsumerStatefulWidget {
   const SignInScreen({super.key});
   @override
@@ -15,7 +20,10 @@ class SignInScreen extends ConsumerStatefulWidget {
 }
 
 class _SignInScreenState extends ConsumerState<SignInScreen> {
+  _Mode _mode = _Mode.login;
   final _email = TextEditingController();
+  final _password = TextEditingController();
+  final _confirm = TextEditingController();
   final _code = TextEditingController();
   bool _codeSent = false;
   bool _busy = false;
@@ -26,12 +34,13 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
   static final _emailRe = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
 
   @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
-  }
+  void dispose() { _timer?.cancel(); super.dispose(); }
 
-  void _startCooldown() {
+  void _setMode(_Mode m) => setState(() {
+        _mode = m; _codeSent = false; _error = null; _code.clear();
+      });
+
+  void _cooldown() {
     _resendIn = 30;
     _timer?.cancel();
     _timer = Timer.periodic(const Duration(seconds: 1), (t) {
@@ -54,106 +63,184 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
 
   String _humanize(Object e) {
     final s = e.toString().toLowerCase();
-    if (s.contains('expired') || s.contains('invalid') || s.contains('otp_expired')) {
-      return 'That code has expired or was already used. Tap “Resend code” to get a new one, '
-          'then enter it promptly (don’t open any link in the email).';
+    if (s.contains('invalid login') || s.contains('invalid credentials')) {
+      return 'Wrong email or password. New here? Create an account, or use a one-time code.';
+    }
+    if (s.contains('expired') || s.contains('otp_expired') || s.contains('invalid')) {
+      return 'That code expired or was already used. Tap Resend and enter the fresh code.';
     }
     if (s.contains('rate') || s.contains('limit') || s.contains('429')) {
       return 'Too many attempts. Wait a minute and try again.';
     }
-    if (s.contains('email') && s.contains('not') && s.contains('allow')) {
-      return 'Sign-ups are disabled for this project. Enable them in Supabase → Auth → Email.';
-    }
     return e.toString();
   }
 
-  Future<void> _sendCode() async {
-    final email = _email.text.trim();
-    if (!_emailRe.hasMatch(email)) {
-      setState(() => _error = 'Enter a valid email address.');
+  bool get _validEmail => _emailRe.hasMatch(_email.text.trim());
+
+  // ───────────────────────── actions ─────────────────────────
+  Future<void> _login() async {
+    if (!_validEmail || _password.text.isEmpty) {
+      setState(() => _error = 'Enter your email and password.');
       return;
     }
+    await _run(() => ref.read(authServiceProvider).signInWithPassword(_email.text, _password.text));
+  }
+
+  Future<void> _signupSendCode() async {
+    if (!_validEmail) { setState(() => _error = 'Enter a valid email.'); return; }
+    if (_password.text.length < 6) { setState(() => _error = 'Password must be at least 6 characters.'); return; }
+    if (_password.text != _confirm.text) { setState(() => _error = 'Passwords do not match.'); return; }
     await _run(() async {
-      await ref.read(authServiceProvider).sendEmailOtp(email);
+      await ref.read(authServiceProvider).sendEmailOtp(_email.text);
       setState(() => _codeSent = true);
-      _startCooldown();
+      _cooldown();
     });
   }
 
-  Future<void> _verify() async {
+  Future<void> _signupVerify() async {
     await _run(() async {
-      await ref.read(authServiceProvider).verifyEmailOtp(_email.text, _code.text);
-      // AuthGate reacts to the auth state change and moves to onboarding automatically.
+      final auth = ref.read(authServiceProvider);
+      await auth.verifyEmailOtp(_email.text, _code.text);
+      await auth.setPassword(_password.text); // set the password for future logins
     });
   }
 
+  Future<void> _otpSendCode() async {
+    if (!_validEmail) { setState(() => _error = 'Enter a valid email.'); return; }
+    await _run(() async {
+      await ref.read(authServiceProvider).sendEmailOtp(_email.text);
+      setState(() => _codeSent = true);
+      _cooldown();
+    });
+  }
+
+  Future<void> _otpVerify() async {
+    await _run(() => ref.read(authServiceProvider).verifyEmailOtp(_email.text, _code.text));
+  }
+
+  // ───────────────────────── UI ─────────────────────────
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Create account')),
       body: Container(
         width: double.infinity,
         decoration: AppTheme.heroGradient(context),
-        child: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              _codeSent ? 'Enter the 6-digit code we emailed you' : 'Sign up or sign in with your email',
-              style: Theme.of(context).textTheme.titleMedium,
+        child: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: _buildFor(_mode)
+                  .animate()
+                  .fadeIn(duration: 300.ms)
+                  .slideY(begin: 0.08),
             ),
-            const SizedBox(height: 8),
-            Text(
-              _codeSent
-                  ? 'Sent to ${_email.text.trim()}. New email = new account.'
-                  : "We'll email a one-time code. No password needed.",
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-            const SizedBox(height: 20),
-            TextField(
-              controller: _email,
-              enabled: !_codeSent,
-              keyboardType: TextInputType.emailAddress,
-              autofillHints: const [AutofillHints.email],
-              decoration: const InputDecoration(labelText: 'Email', border: OutlineInputBorder()),
-            ),
-            if (_codeSent) ...[
-              const SizedBox(height: 16),
-              TextField(
-                controller: _code,
-                keyboardType: TextInputType.number,
-                // Supabase OTP length is configurable (6–10 digits); don't cap it.
-                decoration: const InputDecoration(
-                  labelText: 'Verification code',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-            ],
-            const SizedBox(height: 12),
-            if (_error != null)
-              Text(_error!, style: const TextStyle(color: Colors.redAccent)),
-            const SizedBox(height: 8),
-            FilledButton(
-              onPressed: _busy ? null : (_codeSent ? _verify : _sendCode),
-              child: _busy
-                  ? const SizedBox(height: 18, width: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                  : Text(_codeSent ? 'Verify & continue' : 'Send code'),
-            ),
-            if (_codeSent) ...[
-              TextButton(
-                onPressed: (_busy || _resendIn > 0) ? null : _sendCode,
-                child: Text(_resendIn > 0 ? 'Resend code in ${_resendIn}s' : 'Resend code'),
-              ),
-              TextButton(
-                onPressed: _busy ? null : () => setState(() { _codeSent = false; _code.clear(); }),
-                child: const Text('Use a different email'),
-              ),
-            ],
-          ],
-        ).animate().fadeIn(duration: 350.ms).slideY(begin: 0.1),
+          ),
         ),
       ),
     );
   }
+
+  List<Widget> _buildFor(_Mode m) {
+    final t = Theme.of(context).textTheme;
+    final emailField = TextField(
+      controller: _email,
+      enabled: !_codeSent,
+      keyboardType: TextInputType.emailAddress,
+      decoration: const InputDecoration(labelText: 'Email'),
+    );
+    final errorWidget = _error == null
+        ? const SizedBox.shrink()
+        : Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Text(_error!, style: const TextStyle(color: Colors.redAccent)),
+          );
+
+    switch (m) {
+      case _Mode.login:
+        return [
+          Text('Sign in', style: t.headlineSmall),
+          const SizedBox(height: 6),
+          Text('Welcome back. Use your email and password.', style: t.bodySmall),
+          const SizedBox(height: 20),
+          emailField,
+          const SizedBox(height: 12),
+          TextField(
+            controller: _password,
+            obscureText: true,
+            decoration: const InputDecoration(labelText: 'Password'),
+          ),
+          errorWidget,
+          const SizedBox(height: 16),
+          FilledButton(onPressed: _busy ? null : _login, child: _busyOr('Sign in')),
+          TextButton(onPressed: _busy ? null : () => _setMode(_Mode.signup), child: const Text('Create an account')),
+          TextButton(onPressed: _busy ? null : () => _setMode(_Mode.otp), child: const Text('Use a one-time email code')),
+        ];
+
+      case _Mode.signup:
+        return [
+          Text('Create account', style: t.headlineSmall),
+          const SizedBox(height: 6),
+          Text(_codeSent
+              ? 'Enter the code emailed to ${_email.text.trim()} to finish.'
+              : "Set a password. We'll verify your email once with a code.", style: t.bodySmall),
+          const SizedBox(height: 20),
+          emailField,
+          if (!_codeSent) ...[
+            const SizedBox(height: 12),
+            TextField(controller: _password, obscureText: true,
+                decoration: const InputDecoration(labelText: 'Password (min 6 chars)')),
+            const SizedBox(height: 12),
+            TextField(controller: _confirm, obscureText: true,
+                decoration: const InputDecoration(labelText: 'Confirm password')),
+          ] else ...[
+            const SizedBox(height: 12),
+            TextField(controller: _code, keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'Verification code')),
+          ],
+          errorWidget,
+          const SizedBox(height: 16),
+          FilledButton(
+            onPressed: _busy ? null : (_codeSent ? _signupVerify : _signupSendCode),
+            child: _busyOr(_codeSent ? 'Verify & create' : 'Send code'),
+          ),
+          if (_codeSent)
+            TextButton(
+              onPressed: (_busy || _resendIn > 0) ? null : _signupSendCode,
+              child: Text(_resendIn > 0 ? 'Resend in ${_resendIn}s' : 'Resend code'),
+            ),
+          TextButton(onPressed: _busy ? null : () => _setMode(_Mode.login), child: const Text('I already have an account')),
+        ];
+
+      case _Mode.otp:
+        return [
+          Text('Email code', style: t.headlineSmall),
+          const SizedBox(height: 6),
+          Text('Sign in with a one-time code (no password needed).', style: t.bodySmall),
+          const SizedBox(height: 20),
+          emailField,
+          if (_codeSent) ...[
+            const SizedBox(height: 12),
+            TextField(controller: _code, keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'Verification code')),
+          ],
+          errorWidget,
+          const SizedBox(height: 16),
+          FilledButton(
+            onPressed: _busy ? null : (_codeSent ? _otpVerify : _otpSendCode),
+            child: _busyOr(_codeSent ? 'Verify' : 'Send code'),
+          ),
+          if (_codeSent)
+            TextButton(
+              onPressed: (_busy || _resendIn > 0) ? null : _otpSendCode,
+              child: Text(_resendIn > 0 ? 'Resend in ${_resendIn}s' : 'Resend code'),
+            ),
+          TextButton(onPressed: _busy ? null : () => _setMode(_Mode.login), child: const Text('Back to password sign-in')),
+        ];
+    }
+  }
+
+  Widget _busyOr(String label) => _busy
+      ? const SizedBox(height: 18, width: 18, child: CircularProgressIndicator(strokeWidth: 2))
+      : Text(label);
 }

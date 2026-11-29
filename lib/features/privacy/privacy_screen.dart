@@ -61,6 +61,45 @@ class _PrivacyScreenState extends ConsumerState<PrivacyScreen> {
     }
   }
 
+  Future<void> _changePassword() async {
+    final pw = TextEditingController();
+    final confirm = TextEditingController();
+    final save = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Login password'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextField(controller: pw, obscureText: true,
+              decoration: const InputDecoration(labelText: 'New password (min 6)')),
+          TextField(controller: confirm, obscureText: true,
+              decoration: const InputDecoration(labelText: 'Confirm password')),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+        ],
+      ),
+    );
+    if (save != true) return;
+    if (pw.text.length < 6 || pw.text != confirm.text) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Passwords must match and be at least 6 characters.')));
+      }
+      return;
+    }
+    try {
+      await ref.read(authServiceProvider).setPassword(pw.text);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Password updated')));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed: $e')));
+      }
+    }
+  }
+
   Future<void> _changePanicCode() async {
     final controller = TextEditingController();
     final code = await showDialog<String>(
@@ -191,6 +230,12 @@ class _PrivacyScreenState extends ConsumerState<PrivacyScreen> {
                   title: const Text('Change secret code'),
                   subtitle: const Text('The code typed in the To-Do app to open chat'),
                   onTap: _changeCode,
+                ),
+                ListTile(
+                  leading: const Icon(Icons.lock_reset),
+                  title: const Text('Set / change login password'),
+                  subtitle: const Text('Used to sign in with your email next time'),
+                  onTap: _changePassword,
                 ),
                 ListTile(
                   leading: const Icon(Icons.delete_forever),

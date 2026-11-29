@@ -25,6 +25,15 @@ class AuthService {
         shouldCreateUser: true,
       );
 
+  /// Password sign-in for returning users (after they set a password at signup).
+  Future<void> signInWithPassword(String email, String password) =>
+      _db.auth.signInWithPassword(email: email.trim(), password: password);
+
+  /// Set or change the account password (requires an active session).
+  Future<void> setPassword(String password) async {
+    await _db.auth.updateUser(UserAttributes(password: password));
+  }
+
   /// Step 2: verify the code. On success a session exists; the user may still need onboarding.
   ///
   /// A brand-new email (first-time signup) is verified under the `signup` OTP type, while an
