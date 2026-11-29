@@ -68,14 +68,10 @@ class ChatRepository {
     return (rows as List).map((r) => Conversation.fromRow(r)).toList();
   }
 
-  /// Start a 1:1 conversation with another member of the tenant. Uses a SECURITY DEFINER RPC
-  /// so the conversation + membership are created atomically (and the id is returned even
-  /// though conversations RLS requires membership to read).
+  /// Open the 1:1 conversation with another member — reusing the existing one if present, so
+  /// repeated chats with the same person don't create duplicates. Atomic SECURITY DEFINER RPC.
   Future<String> startDirectConversation(String otherUserId) async {
-    final id = await _db.rpc('create_conversation', params: {
-      'p_is_group': false,
-      'p_member_ids': [otherUserId],
-    });
+    final id = await _db.rpc('get_or_create_direct', params: {'p_other': otherUserId});
     return id as String;
   }
 

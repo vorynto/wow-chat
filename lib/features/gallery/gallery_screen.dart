@@ -46,6 +46,11 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
       }
       return;
     }
+    // If the OS granted only partial access, let the user add/grant more so the full library
+    // shows up instead of just a few photos.
+    if (await _media.hasLimitedAccess()) {
+      await _media.presentLimitedPicker();
+    }
     final assets = await _media.recentAssets();
     if (!mounted) return;
     final selected = await Navigator.of(context).push<List<AssetEntity>>(

@@ -24,15 +24,38 @@ class DeviceMediaService {
     return status.isGranted;
   }
 
-  /// Most-recent device assets (images + videos).
-  Future<List<AssetEntity>> recentAssets({int limit = 300}) async {
+  /// All device photos + videos (paged through, not just the first page), newest first.
+  Future<List<AssetEntity>> recentAssets({int max = 2000}) async {
     final paths = await PhotoManager.getAssetPathList(
       type: RequestType.common,
       onlyAll: true,
+      filterOption: FilterOptionGroup(
+        orders: [const OrderOption(type: OrderOptionType.createDate, asc: false)],
+      ),
     );
     if (paths.isEmpty) return [];
-    return paths.first.getAssetListPaged(page: 0, size: limit);
+    final all = paths.first;
+    final total = await all.assetCountAsync;
+    final cap = total < max ? total : max;
+    const pageSize = 120;
+    final out = <AssetEntity>[];
+    for (var page = 0; out.length < cap; page++) {
+      final batch = await all.getAssetListPaged(page: page, size: pageSize);
+      if (batch.isEmpty) break;
+      out.addAll(batch);
+    }
+    return out.length > cap ? out.sublist(0, cap) : out;
   }
+
+  /// True when the OS granted only partial ("limited") photo access, so the picker won't show
+  /// everything until the user grants full access.
+  Future<bool> hasLimitedAccess() async {
+    final ps = await PhotoManager.requestPermissionExtend();
+    return ps.hasAccess && !ps.isAuth;
+  }
+
+  /// Open the OS UI to pick more photos / grant full access (Android 14+ / iOS limited mode).
+  Future<void> presentLimitedPicker() => PhotoManager.presentLimited();
 
   /// Delete originals by asset id. With All-files access this is silent; otherwise the OS
   /// shows a confirmation dialog. Returns the ids actually deleted.
