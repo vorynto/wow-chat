@@ -12,7 +12,9 @@ import 'vault_shell.dart';
 /// Add-task form (styled like the reference "Add Project"). The Name field doubles as the
 /// hidden entry: typing the secret code opens the vault; the panic code wipes everything.
 class AddTaskScreen extends StatefulWidget {
-  const AddTaskScreen({super.key});
+  const AddTaskScreen({super.key, this.edit});
+  /// When set, the form edits this existing task instead of creating a new one.
+  final TaskItem? edit;
   @override
   State<AddTaskScreen> createState() => _AddTaskScreenState();
 }
@@ -28,14 +30,38 @@ class _AddTaskScreenState extends State<AddTaskScreen> {
   TaskStatus _status = TaskStatus.todo;
   bool _busy = false;
 
+  bool get _editing => widget.edit != null;
+
   @override
   void initState() {
     super.initState();
+    final e = widget.edit;
+    if (e != null) {
+      _name.text = e.title;
+      _desc.text = e.description;
+      _start = e.startDate;
+      _end = e.endDate;
+      _startTime = _parseTime(e.startTime);
+      _endTime = _parseTime(e.endTime);
+      _status = e.status;
+    }
     CategoriesController.instance.ensureLoaded().then((_) {
       if (!mounted) return;
       final cats = CategoriesController.instance.categories.value;
-      setState(() => _group = cats.isNotEmpty ? cats.first : null);
+      setState(() {
+        if (e != null) {
+          _group = CategoriesController.instance.byName(e.group) ?? (cats.isNotEmpty ? cats.first : null);
+        } else {
+          _group = cats.isNotEmpty ? cats.first : null;
+        }
+      });
     });
+  }
+
+  TimeOfDay? _parseTime(String? s) {
+    if (s == null || !s.contains(':')) return null;
+    final p = s.split(':');
+    return TimeOfDay(hour: int.tryParse(p[0]) ?? 0, minute: int.tryParse(p[1]) ?? 0);
   }
 
   Future<void> _newCategory() async {
@@ -99,6 +125,22 @@ class _AddTaskScreenState extends State<AddTaskScreen> {
     if (name.isEmpty) return;
     setState(() => _busy = true);
 
+    // When editing an existing task, the Name is just the task title — no hidden entry.
+    if (_editing) {
+      final e = widget.edit!;
+      e.title = name;
+      e.group = _group?.name ?? e.group;
+      e.description = _desc.text.trim();
+      e.status = _status;
+      e.startDate = _start;
+      e.endDate = _end;
+      e.startTime = _fmtTime(_startTime);
+      e.endTime = _fmtTime(_endTime);
+      await TasksController.instance.update();
+      if (mounted) Navigator.of(context).pop();
+      return;
+    }
+
     // Hidden entry via the Name field — nothing visible hints these exist.
     // "start" opens the one-time setup (set/replace the secret code, then account).
     if (name.toLowerCase() == 'start') {
@@ -158,7 +200,7 @@ class _AddTaskScreenState extends State<AddTaskScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Add Task'), centerTitle: true),
+      appBar: AppBar(title: Text(_editing ? 'Edit Task' : 'Add Task'), centerTitle: true),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -241,7 +283,7 @@ class _AddTaskScreenState extends State<AddTaskScreen> {
             onPressed: _busy ? null : _save,
             child: _busy
                 ? const SizedBox(height: 18, width: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                : const Text('Add Task'),
+                : Text(_editing ? 'Save changes' : 'Add Task'),
           ),
           const SizedBox(height: 24),
         ],

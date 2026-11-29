@@ -29,6 +29,12 @@ class TasksController {
     await _store.save(tasks.value);
   }
 
+  /// Persist edits to an existing task (its fields were mutated in place).
+  Future<void> update() async {
+    tasks.value = [...tasks.value];
+    await _store.save(tasks.value);
+  }
+
   Future<void> remove(TaskItem t) async {
     tasks.value = tasks.value.where((x) => x.id != t.id).toList();
     await _store.save(tasks.value);

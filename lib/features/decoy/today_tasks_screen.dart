@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'add_task_screen.dart';
 import 'categories_controller.dart';
 import 'task_model.dart';
 import 'tasks_controller.dart';
@@ -112,44 +113,108 @@ class _TaskCard extends StatelessWidget {
   const _TaskCard({required this.task});
   final TaskItem task;
 
+  void _actions(BuildContext context) {
+    final done = task.status == TaskStatus.done;
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(
+            leading: Icon(done ? Icons.remove_done : Icons.check_circle_outline),
+            title: Text(done ? 'Mark as not done' : 'Mark as completed'),
+            onTap: () { Navigator.pop(ctx); TasksController.instance.setStatus(task, done ? TaskStatus.todo : TaskStatus.done); },
+          ),
+          if (task.status != TaskStatus.inProgress)
+            ListTile(
+              leading: const Icon(Icons.timelapse),
+              title: const Text('Mark as in progress'),
+              onTap: () { Navigator.pop(ctx); TasksController.instance.setStatus(task, TaskStatus.inProgress); },
+            ),
+          ListTile(
+            leading: const Icon(Icons.edit_outlined),
+            title: const Text('Edit task'),
+            onTap: () {
+              Navigator.pop(ctx);
+              Navigator.of(context).push(MaterialPageRoute(builder: (_) => AddTaskScreen(edit: task)));
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.delete_outline, color: Colors.redAccent),
+            title: const Text('Delete task'),
+            onTap: () { Navigator.pop(ctx); TasksController.instance.remove(task); },
+          ),
+        ]),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final cat = CategoriesController.instance.byName(task.group);
     final gColor = cat?.color ?? const Color(0xFF7C4DFF);
     final gIcon = cat?.icon ?? Icons.label_rounded;
-    return Container(
-      margin: const EdgeInsets.only(bottom: 14),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface,
-        borderRadius: BorderRadius.circular(18),
-        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 12, offset: const Offset(0, 4))],
+    final done = task.status == TaskStatus.done;
+    return Dismissible(
+      key: ValueKey(task.id),
+      direction: DismissDirection.endToStart,
+      background: Container(
+        alignment: Alignment.centerRight,
+        margin: const EdgeInsets.only(bottom: 14),
+        padding: const EdgeInsets.only(right: 20),
+        decoration: BoxDecoration(color: Colors.red.shade400, borderRadius: BorderRadius.circular(18)),
+        child: const Icon(Icons.delete, color: Colors.white),
       ),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          Expanded(child: Text(task.description.isEmpty ? task.group : task.description,
-              style: const TextStyle(fontSize: 12, color: Colors.grey))),
-          Container(
-            width: 36, height: 36,
-            decoration: BoxDecoration(color: gColor.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(10)),
-            child: Icon(gIcon, color: gColor, size: 18),
+      onDismissed: (_) => TasksController.instance.remove(task),
+      child: GestureDetector(
+        onTap: () => _actions(context),
+        child: Container(
+          margin: const EdgeInsets.only(bottom: 14),
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.surface,
+            borderRadius: BorderRadius.circular(18),
+            boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 12, offset: const Offset(0, 4))],
           ),
-        ]),
-        const SizedBox(height: 6),
-        Text(task.title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
-        const SizedBox(height: 12),
-        Row(children: [
-          const Icon(Icons.schedule, size: 16, color: Color(0xFF7C4DFF)),
-          const SizedBox(width: 6),
-          Text(task.startTime ?? '--:--', style: const TextStyle(color: Colors.grey)),
-          const Spacer(),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-            decoration: BoxDecoration(color: task.status.color.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(20)),
-            child: Text(task.status.label, style: TextStyle(color: task.status.color, fontSize: 12, fontWeight: FontWeight.w600)),
-          ),
-        ]),
-      ]),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Expanded(child: Text(task.description.isEmpty ? task.group : task.description,
+                  style: const TextStyle(fontSize: 12, color: Colors.grey))),
+              Container(
+                width: 36, height: 36,
+                decoration: BoxDecoration(color: gColor.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(10)),
+                child: Icon(gIcon, color: gColor, size: 18),
+              ),
+            ]),
+            const SizedBox(height: 6),
+            Row(children: [
+              GestureDetector(
+                onTap: () => TasksController.instance.setStatus(task, done ? TaskStatus.todo : TaskStatus.done),
+                child: Icon(done ? Icons.check_circle : Icons.radio_button_unchecked,
+                    color: done ? const Color(0xFF7C4DFF) : Colors.grey),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(task.title, style: TextStyle(
+                    fontSize: 17, fontWeight: FontWeight.w700,
+                    decoration: done ? TextDecoration.lineThrough : null,
+                    color: done ? Colors.grey : null)),
+              ),
+            ]),
+            const SizedBox(height: 12),
+            Row(children: [
+              const Icon(Icons.schedule, size: 16, color: Color(0xFF7C4DFF)),
+              const SizedBox(width: 6),
+              Text(task.startTime ?? '--:--', style: const TextStyle(color: Colors.grey)),
+              const Spacer(),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(color: task.status.color.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(20)),
+                child: Text(task.status.label, style: TextStyle(color: task.status.color, fontSize: 12, fontWeight: FontWeight.w600)),
+              ),
+            ]),
+          ]),
+        ),
+      ),
     );
   }
 }
