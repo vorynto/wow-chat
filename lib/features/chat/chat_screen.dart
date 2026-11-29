@@ -44,6 +44,54 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   bool _sending = false;
   bool _showEmoji = false;
   ReplyRef? _replyTo;
+  final _scroll = ScrollController();
+  int _lastCount = 0;
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    _input.dispose();
+    super.dispose();
+  }
+
+  void _scrollToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scroll.hasClients) {
+        _scroll.jumpTo(_scroll.position.maxScrollExtent);
+      }
+    });
+  }
+
+  static String _fmtTime(DateTime d) {
+    final l = d.toLocal();
+    final h = l.hour % 12 == 0 ? 12 : l.hour % 12;
+    final ap = l.hour < 12 ? 'AM' : 'PM';
+    return '$h:${l.minute.toString().padLeft(2, '0')} $ap';
+  }
+
+  static String _fmtDay(DateTime d) {
+    final now = DateTime.now();
+    final day = DateTime(d.year, d.month, d.day);
+    final today = DateTime(now.year, now.month, now.day);
+    final diff = today.difference(day).inDays;
+    if (diff == 0) return 'Today';
+    if (diff == 1) return 'Yesterday';
+    const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+    return '${d.day} ${months[d.month - 1]} ${d.year}';
+  }
+
+  Widget _dayChip(DateTime day) => Center(
+        child: Container(
+          margin: const EdgeInsets.symmetric(vertical: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+          decoration: BoxDecoration(
+            color: Colors.black.withValues(alpha: 0.35),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Text(_fmtDay(day),
+              style: const TextStyle(fontSize: 11, color: Colors.white70, fontWeight: FontWeight.w600)),
+        ),
+      );
 
   Future<int> get _ttl async =>
       (await ref.read(privacyRepositoryProvider).load()).defaultMsgTtlSec;
@@ -382,11 +430,26 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               ),
               builder: (context, snap) {
                 final msgs = snap.data ?? const <ChatMessage>[];
+                // Interleave day separators (messages are already oldest-first).
+                final items = <Object>[]; // DateTime = header, ChatMessage = bubble
+                DateTime? lastDay;
+                for (final m in msgs) {
+                  final d = m.createdAt.toLocal();
+                  final day = DateTime(d.year, d.month, d.day);
+                  if (lastDay == null || day != lastDay) { items.add(day); lastDay = day; }
+                  items.add(m);
+                }
+                // Auto-scroll to the newest message when the list grows.
+                if (msgs.length != _lastCount) { _lastCount = msgs.length; _scrollToBottom(); }
+
                 return ListView.builder(
+                  controller: _scroll,
                   padding: const EdgeInsets.all(12),
-                  itemCount: msgs.length,
+                  itemCount: items.length,
                   itemBuilder: (_, i) {
-                    final m = msgs[i];
+                    final item = items[i];
+                    if (item is DateTime) return _dayChip(item);
+                    final m = item as ChatMessage;
                     final mine = m.senderId == me;
                     final bubbleless = stickerIsBubbleless && (m.content?.isSticker ?? false);
                     return Align(
@@ -394,17 +457,27 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                       child: GestureDetector(
                         onLongPress: () => _onMessageLongPress(m, mine),
                         child: Container(
-                          margin: const EdgeInsets.symmetric(vertical: 4),
+                          margin: const EdgeInsets.symmetric(vertical: 3),
                           padding: bubbleless
                               ? EdgeInsets.zero
-                              : const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                              : const EdgeInsets.fromLTRB(12, 8, 10, 6),
+                          constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.78),
                           decoration: bubbleless
                               ? null
                               : BoxDecoration(
                                   color: mine ? Colors.teal.shade700 : Colors.grey.shade800,
                                   borderRadius: BorderRadius.circular(14),
                                 ),
-                          child: _body(m, mine, me),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              _body(m, mine, me),
+                              const SizedBox(height: 2),
+                              Text(_fmtTime(m.createdAt),
+                                  style: TextStyle(fontSize: 10, color: Colors.white.withValues(alpha: 0.6))),
+                            ],
+                          ),
                         ),
                       ),
                     );
