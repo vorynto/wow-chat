@@ -24,11 +24,14 @@ class ChatRepository {
 
   Future<void> _ensureCrypto() => _crypto.ensureReady(_supabase);
 
-  /// Tenant members other than me, for starting a new chat. RLS limits this to our tenant.
+  /// Members of the ACTIVE workspace other than me, for starting a new chat. RLS (memberships)
+  /// limits this to the current workspace.
   Future<List<Map<String, dynamic>>> listContacts() async {
     final me = _supabase.currentUser!.id;
-    final rows = await _db.from('profiles').select('id, handle, display_name').neq('id', me);
-    return (rows as List).cast<Map<String, dynamic>>();
+    final rows = await _db.from('memberships').select('user_id, handle').neq('user_id', me);
+    return (rows as List)
+        .map((r) => {'id': r['user_id'], 'handle': r['handle'], 'display_name': null})
+        .toList();
   }
 
   /// The most recently registered device id for a user (1:1 targets a single device for now).
@@ -64,7 +67,7 @@ class ChatRepository {
         .neq('user_id', me);
     if ((rows as List).isEmpty) return null;
     final otherId = rows.first['user_id'] as String;
-    final prof = await _db.from('profiles').select('handle').eq('id', otherId).maybeSingle();
+    final prof = await _db.from('memberships').select('handle').eq('user_id', otherId).maybeSingle();
     final device = await primaryDeviceId(otherId);
     return (userId: otherId, handle: prof?['handle'] as String? ?? 'user', deviceId: device);
   }

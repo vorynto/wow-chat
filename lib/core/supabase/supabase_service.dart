@@ -23,16 +23,13 @@ class SupabaseService {
   User? get currentUser => client.auth.currentUser;
   bool get isSignedIn => currentUser != null;
 
-  /// The caller's tenant id, read from their profile row (RLS-guarded).
+  /// The caller's ACTIVE workspace id — resolved by the same server-side function the RLS
+  /// policies use, so client inserts carry the correct tenant_id when a user has switched
+  /// between multiple workspaces.
   Future<String?> currentTenantId() async {
-    final uid = currentUser?.id;
-    if (uid == null) return null;
-    final row = await client
-        .from('profiles')
-        .select('tenant_id')
-        .eq('id', uid)
-        .maybeSingle();
-    return row?['tenant_id'] as String?;
+    if (currentUser == null) return null;
+    final result = await client.rpc('current_tenant_id');
+    return result as String?;
   }
 
   Future<void> signOut() => client.auth.signOut();

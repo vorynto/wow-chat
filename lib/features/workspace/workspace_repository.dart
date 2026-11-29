@@ -26,6 +26,14 @@ class Invite {
   final DateTime? expiresAt;
 }
 
+class WorkspaceEntry {
+  WorkspaceEntry({required this.id, required this.slug, required this.name, required this.active});
+  final String id;
+  final String slug;
+  final String name;
+  final bool active;
+}
+
 /// Reads the caller's workspace (tenant), its members and invites, and creates new invites.
 /// All reads are tenant-scoped by RLS, so only your own workspace is ever visible.
 class WorkspaceRepository {
@@ -45,15 +53,42 @@ class WorkspaceRepository {
 
   Future<List<Member>> members() async {
     final me = _supabase.currentUser?.id;
-    final rows = await _db.from('profiles').select('id, handle, display_name').order('created_at');
+    final rows = await _db.from('memberships').select('user_id, handle').order('created_at');
     return (rows as List)
         .map((r) => Member(
-              id: r['id'] as String,
+              id: r['user_id'] as String,
               handle: r['handle'] as String? ?? '?',
-              displayName: r['display_name'] as String?,
-              isMe: r['id'] == me,
+              displayName: null,
+              isMe: r['user_id'] == me,
             ))
         .toList();
+  }
+
+  /// All workspaces the caller belongs to, with which one is active.
+  Future<List<WorkspaceEntry>> myWorkspaces() async {
+    final rows = await _db.rpc('list_my_workspaces');
+    return (rows as List)
+        .map((r) => WorkspaceEntry(
+              id: r['id'] as String,
+              slug: r['slug'] as String,
+              name: r['name'] as String,
+              active: r['active'] as bool? ?? false,
+            ))
+        .toList();
+  }
+
+  /// Switch the active workspace (RLS then scopes everything to it).
+  Future<void> switchWorkspace(String tenantId) async {
+    final uid = _supabase.currentUser!.id;
+    await _db.from('user_settings').upsert({'user_id': uid, 'active_tenant_id': tenantId});
+  }
+
+  Future<void> createWorkspace({required String slug, required String name, required String handle}) async {
+    await _db.rpc('create_tenant', params: {'p_slug': slug, 'p_name': name, 'p_handle': handle});
+  }
+
+  Future<void> joinWorkspace({required String slug, required String invite, required String handle}) async {
+    await _db.rpc('join_tenant', params: {'p_slug': slug, 'p_invite_code': invite, 'p_handle': handle});
   }
 
   Future<List<Invite>> invites() async {
