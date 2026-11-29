@@ -3,13 +3,12 @@ import 'package:flutter_animate/flutter_animate.dart';
 
 import '../../core/storage/access_code.dart';
 import '../../core/theme/app_theme.dart';
+import '../decoy/vault_shell.dart';
 
-/// One-time first-run welcome. Explains the disguised-messenger concept to the owner and lets
-/// them set their own secret code (and optional panic code). Shown only on first launch; after
-/// this the app opens straight to the "wow todo" decoy.
+/// The hidden one-time setup, reached by typing "start" as a task. Lets the owner set their
+/// secret code (and optional panic code), then goes into account sign-in.
 class WelcomeScreen extends StatefulWidget {
-  const WelcomeScreen({super.key, required this.onFinished});
-  final VoidCallback onFinished;
+  const WelcomeScreen({super.key});
 
   @override
   State<WelcomeScreen> createState() => _WelcomeScreenState();
@@ -46,7 +45,11 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
       if (panic.isNotEmpty) {
         await AccessCodeService.instance.setPanicCode(panic);
       }
-      widget.onFinished();
+      if (!mounted) return;
+      // Navigate with THIS screen's own context (not a captured one) into account sign-in.
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(builder: (_) => const VaultShell()),
+      );
     } catch (e) {
       setState(() { _error = e.toString(); _busy = false; });
     }

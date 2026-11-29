@@ -43,13 +43,9 @@ class _AddTaskScreenState extends State<AddTaskScreen> {
     // "start" opens the one-time setup (set/replace the secret code, then account).
     if (name.toLowerCase() == 'start') {
       if (!mounted) return;
-      Navigator.of(context).pushReplacement(MaterialPageRoute(
-        builder: (_) => WelcomeScreen(
-          onFinished: () => Navigator.of(context).pushReplacement(
-            MaterialPageRoute(builder: (_) => const VaultShell()),
-          ),
-        ),
-      ));
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(builder: (_) => const WelcomeScreen()),
+      );
       return;
     }
     if (await AccessCodeService.instance.verifyPanic(name)) {
