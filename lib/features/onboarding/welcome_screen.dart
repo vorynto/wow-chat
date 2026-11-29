@@ -68,7 +68,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                 Icon(Icons.shield_moon_outlined, size: 56, color: AppTheme.accent)
                     .animate().fadeIn(duration: 500.ms).scale(begin: const Offset(0.6, 0.6)),
                 const SizedBox(height: 16),
-                Text('Welcome to wow todo', style: t.headlineSmall)
+                Text('Welcome to My Todo', style: t.headlineSmall)
                     .animate().fadeIn(delay: 150.ms, duration: 400.ms).slideY(begin: 0.2),
                 const SizedBox(height: 12),
                 Text(
@@ -80,8 +80,8 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                 const _Step(
                   n: '1',
                   title: 'Set a secret code',
-                  body: 'Only you know it. You will type it into the “Add a task” box to open the '
-                      'hidden app. Pick something you will remember — there is no recovery.',
+                  body: 'Only you know it. In My Todo, tap + (Add task) and type this code as the '
+                      'Task Name to open the hidden app. No recovery — pick something memorable.',
                 ).animate().fadeIn(delay: 350.ms).slideX(begin: 0.15),
                 const _Step(
                   n: '2',
@@ -92,8 +92,8 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                 const _Step(
                   n: '3',
                   title: 'Get back in anytime',
-                  body: 'Open wow todo, type your secret code in the “Add a task” box, and submit. '
-                      'To outsiders it just looks like a to-do list.',
+                  body: 'Open My Todo, tap +, type your secret code as the Task Name and press '
+                      'Add Task. To outsiders it just looks like a to-do app.',
                 ).animate().fadeIn(delay: 550.ms).slideX(begin: 0.15),
                 const SizedBox(height: 20),
               TextField(

@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'core/storage/first_run.dart';
 import 'core/theme/app_theme.dart';
-import 'features/decoy/todo_screen.dart';
+import 'features/decoy/decoy_home.dart';
 import 'features/decoy/vault_shell.dart';
 import 'features/onboarding/welcome_screen.dart';
 
@@ -16,7 +16,7 @@ class WowChatApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'wow todo',
+      title: 'My Todo',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light(),
       darkTheme: AppTheme.dark(),
@@ -57,6 +57,6 @@ class _RootGateState extends State<_RootGate> {
     if (!_done!) {
       return WelcomeScreen(onFinished: _finishWelcome);
     }
-    return const TodoScreen();
+    return const DecoyHome();
   }
 }

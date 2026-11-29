@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Display name of the decoy app. -->
-    <string name="app_name">wow todo</string>
+    <string name="app_name">My Todo</string>
 </resources>
