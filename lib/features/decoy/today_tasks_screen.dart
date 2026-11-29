@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'categories_controller.dart';
 import 'task_model.dart';
 import 'tasks_controller.dart';
 
@@ -113,7 +114,9 @@ class _TaskCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final g = groupByName(task.group);
+    final cat = CategoriesController.instance.byName(task.group);
+    final gColor = cat?.color ?? const Color(0xFF7C4DFF);
+    final gIcon = cat?.icon ?? Icons.label_rounded;
     return Container(
       margin: const EdgeInsets.only(bottom: 14),
       padding: const EdgeInsets.all(16),
@@ -128,8 +131,8 @@ class _TaskCard extends StatelessWidget {
               style: const TextStyle(fontSize: 12, color: Colors.grey))),
           Container(
             width: 36, height: 36,
-            decoration: BoxDecoration(color: g.color.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(10)),
-            child: Icon(g.icon, color: g.color, size: 18),
+            decoration: BoxDecoration(color: gColor.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(10)),
+            child: Icon(gIcon, color: gColor, size: 18),
           ),
         ]),
         const SizedBox(height: 6),

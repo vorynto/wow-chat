@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../../core/storage/access_code.dart';
 import '../../core/storage/wipe_service.dart';
 import '../onboarding/welcome_screen.dart';
+import 'categories_controller.dart';
+import 'category_model.dart';
 import 'task_model.dart';
 import 'tasks_controller.dart';
 import 'vault_shell.dart';
@@ -18,13 +20,71 @@ class AddTaskScreen extends StatefulWidget {
 class _AddTaskScreenState extends State<AddTaskScreen> {
   final _name = TextEditingController();
   final _desc = TextEditingController();
-  TaskGroup _group = kTaskGroups.first;
+  Category? _group;
   DateTime _start = DateTime.now();
   DateTime _end = DateTime.now().add(const Duration(days: 1));
   TimeOfDay? _startTime;
   TimeOfDay? _endTime;
   TaskStatus _status = TaskStatus.todo;
   bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    CategoriesController.instance.ensureLoaded().then((_) {
+      if (!mounted) return;
+      final cats = CategoriesController.instance.categories.value;
+      setState(() => _group = cats.isNotEmpty ? cats.first : null);
+    });
+  }
+
+  Future<void> _newCategory() async {
+    final nameC = TextEditingController();
+    int color = kCategoryColors.first;
+    String icon = kCategoryIcons.keys.first;
+    final created = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: const Text('New category'),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            TextField(controller: nameC, decoration: const InputDecoration(labelText: 'Name')),
+            const SizedBox(height: 14),
+            Align(alignment: Alignment.centerLeft, child: Text('Color', style: Theme.of(ctx).textTheme.bodySmall)),
+            Wrap(spacing: 8, children: [
+              for (final cl in kCategoryColors)
+                GestureDetector(
+                  onTap: () => setD(() => color = cl),
+                  child: CircleAvatar(
+                    radius: 14, backgroundColor: Color(cl),
+                    child: color == cl ? const Icon(Icons.check, size: 16, color: Colors.white) : null),
+                ),
+            ]),
+            const SizedBox(height: 14),
+            Align(alignment: Alignment.centerLeft, child: Text('Icon', style: Theme.of(ctx).textTheme.bodySmall)),
+            Wrap(spacing: 8, children: [
+              for (final entry in kCategoryIcons.entries)
+                GestureDetector(
+                  onTap: () => setD(() => icon = entry.key),
+                  child: CircleAvatar(
+                    radius: 16,
+                    backgroundColor: icon == entry.key ? Color(color).withValues(alpha: 0.2) : Colors.black12,
+                    child: Icon(entry.value, size: 18, color: Color(color))),
+                ),
+            ]),
+          ]),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Create')),
+          ],
+        ),
+      ),
+    );
+    if (created == true && nameC.text.trim().isNotEmpty) {
+      final cat = await CategoriesController.instance.add(nameC.text.trim(), color, icon);
+      if (mounted) setState(() => _group = cat);
+    }
+  }
 
   String _fmtDate(DateTime d) {
     const m = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
@@ -59,10 +119,17 @@ class _AddTaskScreenState extends State<AddTaskScreen> {
       return;
     }
 
+    if (_group == null) {
+      setState(() => _busy = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Pick or create a category first.')));
+      return;
+    }
+
     await TasksController.instance.add(TaskItem(
       id: DateTime.now().microsecondsSinceEpoch.toString(),
       title: name,
-      group: _group.name,
+      group: _group!.name,
       description: _desc.text.trim(),
       status: _status,
       startDate: _start,
@@ -95,24 +162,41 @@ class _AddTaskScreenState extends State<AddTaskScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          _card(child: DropdownButtonHideUnderline(
-            child: DropdownButton<TaskGroup>(
-              value: _group,
-              isExpanded: true,
-              items: [
-                for (final g in kTaskGroups)
-                  DropdownMenuItem(
-                    value: g,
-                    child: Row(children: [
-                      _iconBox(g.icon, g.color),
-                      const SizedBox(width: 12),
-                      Text(g.name),
-                    ]),
-                  ),
-              ],
-              onChanged: (g) => setState(() => _group = g ?? _group),
+          ValueListenableBuilder<List<Category>>(
+            valueListenable: CategoriesController.instance.categories,
+            builder: (_, cats, __) => _card(
+              child: Row(children: [
+                Expanded(
+                  child: cats.isEmpty
+                      ? const Text('No categories yet', style: TextStyle(color: Colors.grey))
+                      : DropdownButtonHideUnderline(
+                          child: DropdownButton<Category>(
+                            value: cats.contains(_group) ? _group : null,
+                            isExpanded: true,
+                            hint: const Text('Select category'),
+                            items: [
+                              for (final g in cats)
+                                DropdownMenuItem(
+                                  value: g,
+                                  child: Row(children: [
+                                    _iconBox(g.icon, g.color),
+                                    const SizedBox(width: 12),
+                                    Text(g.name),
+                                  ]),
+                                ),
+                            ],
+                            onChanged: (g) => setState(() => _group = g ?? _group),
+                          ),
+                        ),
+                ),
+                TextButton.icon(
+                  onPressed: _newCategory,
+                  icon: const Icon(Icons.add, size: 18),
+                  label: const Text('New'),
+                ),
+              ]),
             ),
-          )),
+          ),
           const SizedBox(height: 12),
           _card(child: TextField(
             controller: _name,

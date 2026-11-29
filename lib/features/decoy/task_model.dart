@@ -20,25 +20,6 @@ extension TaskStatusX on TaskStatus {
       };
 }
 
-/// A task category with its own color + icon (matches the reference's "Task Groups").
-class TaskGroup {
-  const TaskGroup(this.name, this.color, this.icon);
-  final String name;
-  final Color color;
-  final IconData icon;
-}
-
-const kTaskGroups = <TaskGroup>[
-  TaskGroup('Work', Color(0xFFEC4899), Icons.work_rounded),
-  TaskGroup('Personal', Color(0xFF7C4DFF), Icons.person_rounded),
-  TaskGroup('Study', Color(0xFFF59E0B), Icons.menu_book_rounded),
-  TaskGroup('Health', Color(0xFF10B981), Icons.favorite_rounded),
-  TaskGroup('Shopping', Color(0xFF3B82F6), Icons.shopping_bag_rounded),
-];
-
-TaskGroup groupByName(String name) =>
-    kTaskGroups.firstWhere((g) => g.name == name, orElse: () => kTaskGroups.first);
-
 class TaskItem {
   TaskItem({
     required this.id,

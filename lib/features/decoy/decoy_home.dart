@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
 import 'add_task_screen.dart';
+import 'categories_controller.dart';
 import 'home_dashboard.dart';
 import 'tasks_controller.dart';
 import 'today_tasks_screen.dart';
@@ -21,6 +22,7 @@ class _DecoyHomeState extends State<DecoyHome> {
   void initState() {
     super.initState();
     TasksController.instance.ensureLoaded();
+    CategoriesController.instance.ensureLoaded();
   }
 
   void _go(int i) => setState(() => _index = i);

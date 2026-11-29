@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'categories_controller.dart';
+import 'category_model.dart';
 import 'task_model.dart';
 import 'tasks_controller.dart';
 
@@ -20,7 +22,6 @@ class HomeDashboard extends StatelessWidget {
           return ListView(
             padding: const EdgeInsets.fromLTRB(20, 12, 20, 120),
             children: [
-              // Header
               Row(children: [
                 const CircleAvatar(radius: 26, backgroundColor: Color(0xFFEDE9FE),
                     child: Icon(Icons.person, color: Color(0xFF7C4DFF))),
@@ -35,22 +36,18 @@ class HomeDashboard extends StatelessWidget {
               ]),
               const SizedBox(height: 20),
 
-              // Today progress card
               Container(
                 padding: const EdgeInsets.all(22),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF7C4DFF),
-                  borderRadius: BorderRadius.circular(24),
-                ),
+                  color: const Color(0xFF7C4DFF), borderRadius: BorderRadius.circular(24)),
                 child: Row(children: [
                   Expanded(
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      const Text("Your today's task\nalmost done!",
-                          style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w700)),
+                      Text(all.isEmpty ? 'No tasks yet.\nTap + to add one.' : "Your today's task\nalmost done!",
+                          style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w700)),
                       const SizedBox(height: 16),
                       FilledButton(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: Colors.white, foregroundColor: const Color(0xFF7C4DFF)),
+                        style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: const Color(0xFF7C4DFF)),
                         onPressed: onViewTasks,
                         child: const Text('View Task'),
                       ),
@@ -59,14 +56,9 @@ class HomeDashboard extends StatelessWidget {
                   SizedBox(
                     width: 84, height: 84,
                     child: Stack(alignment: Alignment.center, children: [
-                      SizedBox(
-                        width: 84, height: 84,
-                        child: CircularProgressIndicator(
-                          value: pct / 100, strokeWidth: 7,
-                          backgroundColor: Colors.white24,
-                          valueColor: const AlwaysStoppedAnimation(Colors.white),
-                        ),
-                      ),
+                      SizedBox(width: 84, height: 84, child: CircularProgressIndicator(
+                        value: pct / 100, strokeWidth: 7,
+                        backgroundColor: Colors.white24, valueColor: const AlwaysStoppedAnimation(Colors.white))),
                       Text('$pct%', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
                     ]),
                   ),
@@ -89,9 +81,24 @@ class HomeDashboard extends StatelessWidget {
               ),
               const SizedBox(height: 24),
 
-              _sectionTitle('Task Groups', kTaskGroups.length),
-              const SizedBox(height: 12),
-              for (final g in kTaskGroups) _GroupRow(group: g),
+              ValueListenableBuilder<List<Category>>(
+                valueListenable: CategoriesController.instance.categories,
+                builder: (_, cats, __) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _sectionTitle('Categories', cats.length),
+                    const SizedBox(height: 12),
+                    if (cats.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 8),
+                        child: Text('No categories yet. Create one when adding a task.',
+                            style: TextStyle(color: Colors.grey)),
+                      )
+                    else
+                      for (final g in cats) _GroupRow(category: g),
+                  ],
+                ),
+              ),
             ],
           );
         },
@@ -115,14 +122,12 @@ class _InProgressCard extends StatelessWidget {
   final TaskItem task;
   @override
   Widget build(BuildContext context) {
-    final g = groupByName(task.group);
+    final cat = CategoriesController.instance.byName(task.group);
+    final color = cat?.color ?? const Color(0xFF7C4DFF);
     return Container(
       width: 230,
       padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: g.color.withValues(alpha: 0.10),
-        borderRadius: BorderRadius.circular(18),
-      ),
+      decoration: BoxDecoration(color: color.withValues(alpha: 0.10), borderRadius: BorderRadius.circular(18)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(task.group, style: const TextStyle(fontSize: 12, color: Colors.grey)),
         const SizedBox(height: 6),
@@ -133,8 +138,7 @@ class _InProgressCard extends StatelessWidget {
           borderRadius: BorderRadius.circular(8),
           child: LinearProgressIndicator(
             value: task.status.progress, minHeight: 6,
-            backgroundColor: Colors.white, valueColor: AlwaysStoppedAnimation(g.color),
-          ),
+            backgroundColor: Colors.white, valueColor: AlwaysStoppedAnimation(color)),
         ),
       ]),
     );
@@ -142,13 +146,13 @@ class _InProgressCard extends StatelessWidget {
 }
 
 class _GroupRow extends StatelessWidget {
-  const _GroupRow({required this.group});
-  final TaskGroup group;
+  const _GroupRow({required this.category});
+  final Category category;
   @override
   Widget build(BuildContext context) {
     final c = TasksController.instance;
-    final count = c.countForGroup(group.name);
-    final prog = c.groupProgress(group.name);
+    final count = c.countForGroup(category.name);
+    final prog = c.groupProgress(category.name);
     return Container(
       margin: const EdgeInsets.only(bottom: 14),
       padding: const EdgeInsets.all(14),
@@ -160,27 +164,23 @@ class _GroupRow extends StatelessWidget {
       child: Row(children: [
         Container(
           width: 48, height: 48,
-          decoration: BoxDecoration(color: group.color.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(14)),
-          child: Icon(group.icon, color: group.color),
+          decoration: BoxDecoration(color: category.color.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(14)),
+          child: Icon(category.icon, color: category.color),
         ),
         const SizedBox(width: 14),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(group.name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+            Text(category.name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
             Text('$count Tasks', style: const TextStyle(color: Colors.grey)),
           ]),
         ),
         SizedBox(
           width: 52, height: 52,
           child: Stack(alignment: Alignment.center, children: [
-            SizedBox(
-              width: 52, height: 52,
-              child: CircularProgressIndicator(
-                value: prog, strokeWidth: 5,
-                backgroundColor: group.color.withValues(alpha: 0.15),
-                valueColor: AlwaysStoppedAnimation(group.color),
-              ),
-            ),
+            SizedBox(width: 52, height: 52, child: CircularProgressIndicator(
+              value: prog, strokeWidth: 5,
+              backgroundColor: category.color.withValues(alpha: 0.15),
+              valueColor: AlwaysStoppedAnimation(category.color))),
             Text('${(prog * 100).round()}%', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
           ]),
         ),
