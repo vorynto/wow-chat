@@ -43,6 +43,16 @@ class ChatRepository {
     return row?['device_id'] as String?;
   }
 
+  /// Delete a whole conversation (members + messages cascade) — member-gated RPC.
+  Future<void> deleteConversation(String conversationId) async {
+    await _db.rpc('delete_conversation', params: {'p_conversation': conversationId});
+  }
+
+  /// Delete a single message you sent (RLS allows deleting your own).
+  Future<void> deleteMessage(String messageId) async {
+    await _db.from('messages').delete().eq('id', messageId);
+  }
+
   /// The other participant of a 1:1 conversation (for reopening from the chat list).
   Future<({String userId, String handle, String? deviceId})?> conversationPeer(
       String conversationId) async {

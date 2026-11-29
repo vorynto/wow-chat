@@ -19,10 +19,9 @@ class AccessCodeService {
   final _store = SecureStore.instance;
   static final _sha = Sha256();
 
-  Future<void> _seedIfNeeded() async {
-    final h = await _store.read(_hashKey);
-    if (h == null) await setCode(AppConfig.defaultAccessCode);
-  }
+  /// True once the user has set a secret code via the hidden "start" setup. Before that,
+  /// there is NO code (so nothing reveals the hidden app).
+  Future<bool> isConfigured() async => (await _store.read(_hashKey)) != null;
 
   Future<String> _hash(String salt, String code) async {
     final digest = await _sha.hash(utf8.encode('$salt$code'));
@@ -55,9 +54,9 @@ class AccessCodeService {
 
   Future<bool> hasPanicCode() async => (await _store.read(_panicHashKey)) != null;
 
-  /// True if [code] matches the stored secret. Seeds the default on first use.
+  /// True if [code] matches the stored secret. Returns false when no code has been set yet
+  /// (before the user runs the hidden "start" setup), so nothing reveals the hidden app.
   Future<bool> verify(String code) async {
-    await _seedIfNeeded();
     final salt = await _store.read(_saltKey);
     final stored = await _store.read(_hashKey);
     if (salt == null || stored == null) return false;

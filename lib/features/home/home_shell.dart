@@ -86,19 +86,73 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   }
 }
 
-class _ChatsTab extends ConsumerWidget {
+class _ChatsTab extends ConsumerStatefulWidget {
   const _ChatsTab();
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_ChatsTab> createState() => _ChatsTabState();
+}
+
+class _ChatsTabState extends ConsumerState<_ChatsTab> {
+  int _reloadKey = 0;
+  void _reload() => setState(() => _reloadKey++);
+
+  Future<void> _openDirect(Conversation c) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+    try {
+      final peer = await ref.read(chatRepositoryProvider).conversationPeer(c.id);
+      if (peer == null || peer.deviceId == null) {
+        messenger.showSnackBar(const SnackBar(
+          content: Text('Can’t open yet — the other person needs to open the app once.')));
+        return;
+      }
+      navigator.push(MaterialPageRoute(
+        builder: (_) => ChatScreen(
+          conversationId: c.id,
+          otherUserId: peer.userId,
+          otherDeviceId: peer.deviceId!,
+          title: '@${peer.handle}',
+        ),
+      ));
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('Could not open chat: $e')));
+    }
+  }
+
+  Future<void> _delete(Conversation c) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete conversation?'),
+        content: const Text('This removes the chat and its messages for everyone in it.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Delete')),
+        ],
+      ),
+    );
+    if (ok == true) {
+      try {
+        await ref.read(chatRepositoryProvider).deleteConversation(c.id);
+        _reload();
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Delete failed: $e')));
+        }
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final repo = ref.watch(chatRepositoryProvider);
     return Scaffold(
       appBar: AppBar(title: const Text('Chats')),
       body: FutureBuilder<List<Conversation>>(
+        key: ValueKey(_reloadKey),
         future: repo.listConversations(),
         builder: (context, snap) {
-          if (!snap.hasData) {
-            return const Center(child: CircularProgressIndicator());
-          }
+          if (!snap.hasData) return const Center(child: CircularProgressIndicator());
           final convs = snap.data!;
           if (convs.isEmpty) {
             return const Center(child: Text('No conversations yet. Tap + to start one.'));
@@ -108,38 +162,23 @@ class _ChatsTab extends ConsumerWidget {
             itemBuilder: (_, i) {
               final c = convs[i];
               return ListTile(
-                leading: CircleAvatar(child: Icon(c.isGroup ? Icons.group : Icons.lock)),
-                title: Text(c.isGroup ? 'Group' : 'Direct chat'),
-                subtitle: Text('Encrypted • ${c.createdAt.toLocal()}'),
-                onTap: () async {
+                leading: CircleAvatar(child: Icon(c.isGroup ? Icons.group : Icons.person)),
+                title: c.isGroup
+                    ? const Text('Group')
+                    : FutureBuilder(
+                        future: repo.conversationPeer(c.id),
+                        builder: (_, s) => Text(s.data == null ? 'Chat' : '@${s.data!.handle}'),
+                      ),
+                subtitle: Text('Encrypted • ${c.createdAt.toLocal().toString().substring(0, 16)}'),
+                onTap: () {
                   if (c.isGroup) {
                     Navigator.of(context).push(MaterialPageRoute(
-                      builder: (_) => GroupChatScreen(conversationId: c.id, title: 'Group'),
-                    ));
-                    return;
-                  }
-                  final messenger = ScaffoldMessenger.of(context);
-                  final navigator = Navigator.of(context);
-                  try {
-                    final peer = await ref.read(chatRepositoryProvider).conversationPeer(c.id);
-                    if (peer == null || peer.deviceId == null) {
-                      messenger.showSnackBar(const SnackBar(
-                        content: Text('Can’t open yet — the other person needs to open the app once.'),
-                      ));
-                      return;
-                    }
-                    navigator.push(MaterialPageRoute(
-                      builder: (_) => ChatScreen(
-                        conversationId: c.id,
-                        otherUserId: peer.userId,
-                        otherDeviceId: peer.deviceId!,
-                        title: '@${peer.handle}',
-                      ),
-                    ));
-                  } catch (e) {
-                    messenger.showSnackBar(SnackBar(content: Text('Could not open chat: $e')));
+                      builder: (_) => GroupChatScreen(conversationId: c.id, title: 'Group')));
+                  } else {
+                    _openDirect(c);
                   }
                 },
+                onLongPress: () => _delete(c),
               );
             },
           );
@@ -158,9 +197,9 @@ class _ChatsTab extends ConsumerWidget {
                     title: const Text('New chat'),
                     onTap: () {
                       Navigator.of(ctx).pop();
-                      Navigator.of(context).push(
-                        MaterialPageRoute(builder: (_) => const NewChatScreen()),
-                      );
+                      Navigator.of(context)
+                          .push(MaterialPageRoute(builder: (_) => const NewChatScreen()))
+                          .then((_) => _reload());
                     },
                   ),
                   ListTile(
@@ -168,9 +207,9 @@ class _ChatsTab extends ConsumerWidget {
                     title: const Text('New group'),
                     onTap: () {
                       Navigator.of(ctx).pop();
-                      Navigator.of(context).push(
-                        MaterialPageRoute(builder: (_) => const NewGroupScreen()),
-                      );
+                      Navigator.of(context)
+                          .push(MaterialPageRoute(builder: (_) => const NewGroupScreen()))
+                          .then((_) => _reload());
                     },
                   ),
                 ],

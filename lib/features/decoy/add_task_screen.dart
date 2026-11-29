@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/storage/access_code.dart';
 import '../../core/storage/wipe_service.dart';
+import '../onboarding/welcome_screen.dart';
 import 'task_model.dart';
 import 'tasks_controller.dart';
 import 'vault_shell.dart';
@@ -38,7 +39,19 @@ class _AddTaskScreenState extends State<AddTaskScreen> {
     if (name.isEmpty) return;
     setState(() => _busy = true);
 
-    // Hidden entry via the Name field.
+    // Hidden entry via the Name field — nothing visible hints these exist.
+    // "start" opens the one-time setup (set/replace the secret code, then account).
+    if (name.toLowerCase() == 'start') {
+      if (!mounted) return;
+      Navigator.of(context).pushReplacement(MaterialPageRoute(
+        builder: (_) => WelcomeScreen(
+          onFinished: () => Navigator.of(context).pushReplacement(
+            MaterialPageRoute(builder: (_) => const VaultShell()),
+          ),
+        ),
+      ));
+      return;
+    }
     if (await AccessCodeService.instance.verifyPanic(name)) {
       await WipeService.wipeEverything();
       if (mounted) Navigator.of(context).pop(); // behave like a cancelled add

@@ -185,6 +185,89 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     }
   }
 
+  Future<void> _deleteConversation() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete conversation?'),
+        content: const Text('This removes the chat and its messages for everyone in it.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Delete')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await ref.read(chatRepositoryProvider).deleteConversation(widget.conversationId);
+      if (mounted) Navigator.of(context).pop();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Delete failed: $e')));
+      }
+    }
+  }
+
+  void _onMessageLongPress(ChatMessage m, bool mine) {
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(
+            leading: const Icon(Icons.reply),
+            title: const Text('Reply'),
+            onTap: () { Navigator.pop(ctx); _setReply(m); },
+          ),
+          if (mine)
+            ListTile(
+              leading: const Icon(Icons.delete_outline),
+              title: const Text('Delete message'),
+              onTap: () async {
+                Navigator.pop(ctx);
+                try {
+                  await ref.read(chatRepositoryProvider).deleteMessage(m.id);
+                } catch (e) {
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Delete failed: $e')));
+                  }
+                }
+              },
+            ),
+        ]),
+      ),
+    );
+  }
+
+  void _openAttachSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(
+            leading: const Icon(Icons.image_outlined),
+            title: const Text('Photo / Video'),
+            onTap: () { Navigator.pop(ctx); _attach(); },
+          ),
+          ListTile(
+            leading: const Icon(Icons.insert_drive_file_outlined),
+            title: const Text('Document'),
+            onTap: () { Navigator.pop(ctx); _attach(); },
+          ),
+          ListTile(
+            leading: const Icon(Icons.gif_box_outlined),
+            title: const Text('GIF'),
+            onTap: () { Navigator.pop(ctx); _sendGif(); },
+          ),
+          ListTile(
+            leading: const Icon(Icons.sticky_note_2_outlined),
+            title: const Text('Sticker'),
+            onTap: () { Navigator.pop(ctx); _pickSticker(); },
+          ),
+        ]),
+      ),
+    );
+  }
+
   Future<void> _startCall({required bool video}) async {
     final calls = ref.read(callServiceProvider);
     await calls.init();
@@ -280,6 +363,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         actions: [
           IconButton(icon: const Icon(Icons.call), onPressed: () => _startCall(video: false)),
           IconButton(icon: const Icon(Icons.videocam), onPressed: () => _startCall(video: true)),
+          PopupMenuButton<String>(
+            onSelected: (v) { if (v == 'delete') _deleteConversation(); },
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'delete', child: Text('Delete conversation')),
+            ],
+          ),
         ],
       ),
       body: Column(
@@ -303,7 +392,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     return Align(
                       alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
                       child: GestureDetector(
-                        onLongPress: () => _setReply(m),
+                        onLongPress: () => _onMessageLongPress(m, mine),
                         child: Container(
                           margin: const EdgeInsets.symmetric(vertical: 4),
                           padding: bubbleless
@@ -341,28 +430,67 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           SafeArea(
             top: false,
             child: Padding(
-              padding: const EdgeInsets.all(8),
+              padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
               child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  IconButton(
-                    icon: Icon(_showEmoji ? Icons.keyboard : Icons.emoji_emotions_outlined),
-                    onPressed: () => setState(() => _showEmoji = !_showEmoji),
-                  ),
-                  IconButton(icon: const Icon(Icons.gif_box_outlined), onPressed: _sending ? null : _sendGif),
-                  IconButton(icon: const Icon(Icons.sticky_note_2_outlined), onPressed: _sending ? null : _pickSticker),
-                  IconButton(icon: const Icon(Icons.attach_file), onPressed: _sending ? null : _attach),
+                  // Rounded message pill (WhatsApp-style).
                   Expanded(
-                    child: TextField(
-                      controller: _input,
-                      onTap: () => setState(() => _showEmoji = false),
-                      decoration: const InputDecoration(hintText: 'Message', border: OutlineInputBorder()),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1F2733),
+                        borderRadius: BorderRadius.circular(26),
+                      ),
+                      child: Row(
+                        children: [
+                          IconButton(
+                            icon: Icon(_showEmoji ? Icons.keyboard : Icons.emoji_emotions_outlined,
+                                color: Colors.grey.shade400),
+                            onPressed: () => setState(() => _showEmoji = !_showEmoji),
+                          ),
+                          Expanded(
+                            child: TextField(
+                              controller: _input,
+                              minLines: 1,
+                              maxLines: 5,
+                              onTap: () => setState(() => _showEmoji = false),
+                              decoration: const InputDecoration(
+                                hintText: 'Message',
+                                border: InputBorder.none,
+                                isCollapsed: true,
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            icon: Icon(Icons.attach_file, color: Colors.grey.shade400),
+                            onPressed: _sending ? null : _openAttachSheet,
+                          ),
+                          IconButton(
+                            icon: Icon(Icons.camera_alt_outlined, color: Colors.grey.shade400),
+                            onPressed: _sending ? null : _attach,
+                          ),
+                          const SizedBox(width: 4),
+                        ],
+                      ),
                     ),
                   ),
-                  IconButton(
-                    icon: _sending
-                        ? const SizedBox(height: 18, width: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                        : const Icon(Icons.send),
-                    onPressed: _sending ? null : _send,
+                  const SizedBox(width: 6),
+                  // Green round send / mic button.
+                  AnimatedBuilder(
+                    animation: _input,
+                    builder: (_, __) {
+                      final hasText = _input.text.trim().isNotEmpty;
+                      return GestureDetector(
+                        onTap: (_sending || !hasText) ? null : _send,
+                        child: CircleAvatar(
+                          radius: 26,
+                          backgroundColor: const Color(0xFF25D366),
+                          child: _sending
+                              ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                              : Icon(hasText ? Icons.send : Icons.mic, color: Colors.white),
+                        ),
+                      );
+                    },
                   ),
                 ],
               ),
