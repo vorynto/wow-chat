@@ -30,4 +30,15 @@ class CryptoEngine {
     _sessions = SessionService(supabase, _store!);
     _senderKeys = PersistentSenderKeyStore(await EncryptedDb.instance());
   }
+
+  /// Drop all cached crypto state. MUST be called after a panic wipe (which deletes the DB and
+  /// Keystore without restarting the app) so the next [ensureReady] rebuilds the store against
+  /// the fresh database and the newly-generated identity — otherwise the stale store keeps a
+  /// handle to the deleted DB and every send throws a database error.
+  void reset() {
+    _store = null;
+    _e2e = null;
+    _sessions = null;
+    _senderKeys = null;
+  }
 }

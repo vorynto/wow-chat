@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite_sqlcipher/sqflite.dart';
 
@@ -66,5 +67,13 @@ class EncryptedDb {
     await _db?.close();
     _db = null;
     await deleteDatabase(path);
+    // Remove SQLCipher side-files too. If a `-wal`/`-shm` encrypted with the OLD key survived,
+    // reopening with a freshly-generated key would fail ("file is not a database").
+    for (final suffix in const ['-wal', '-shm', '-journal']) {
+      try {
+        final f = File('$path$suffix');
+        if (await f.exists()) await f.delete();
+      } catch (_) {}
+    }
   }
 }

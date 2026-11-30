@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 
+import '../crypto/crypto_engine.dart';
 import '../supabase/supabase_service.dart';
 import 'encrypted_db.dart';
 import 'secure_store.dart';
@@ -16,6 +17,9 @@ class WipeService {
     } catch (_) {}
     await EncryptedDb.wipe();
     await SecureStore.instance.wipe();
+    // Drop cached crypto state so a re-setup (without an app restart) rebuilds the store
+    // against the fresh DB + new identity instead of the now-deleted one.
+    CryptoEngine.instance.reset();
     // Delete the hidden gallery's encrypted files.
     try {
       final base = await getApplicationDocumentsDirectory();
