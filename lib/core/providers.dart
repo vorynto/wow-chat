@@ -7,6 +7,7 @@ import '../features/privacy/privacy_settings.dart';
 import '../features/chat/chat_repository.dart';
 import '../features/chat/group_repository.dart';
 import '../features/calls/call_service.dart';
+import '../features/calls/call_log.dart';
 import '../features/gallery/gallery_repository.dart';
 import '../features/workspace/workspace_repository.dart';
 import '../features/profile/profile_repository.dart';
@@ -41,6 +42,9 @@ final callServiceProvider = Provider<CallService>((ref) {
   ref.onDispose(s.dispose);
   return s;
 });
+
+final callLogRepositoryProvider =
+    Provider((ref) => CallLogRepository(ref.watch(supabaseServiceProvider)));
 
 final privacyRepositoryProvider =
     Provider((ref) => PrivacyRepository(ref.watch(supabaseServiceProvider)));

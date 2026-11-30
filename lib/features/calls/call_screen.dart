@@ -1,21 +1,24 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
+import '../profile/user_avatar.dart';
 import 'call_service.dart';
 
-/// Full-screen call UI. Handles outgoing (calling), incoming (ringing -> accept/decline),
-/// and connected states. Pops itself when the call ends.
+/// Full-screen call UI. Handles outgoing (calling), incoming (ringing -> accept/decline), and
+/// connected states, for both voice and video. Pops itself when the call ends.
 class CallScreen extends StatefulWidget {
   const CallScreen({
     super.key,
     required this.service,
     required this.title,
     this.incoming = false,
+    this.peerUserId,
   });
 
   final CallService service;
   final String title;
   final bool incoming;
+  final String? peerUserId;
 
   @override
   State<CallScreen> createState() => _CallScreenState();
@@ -33,7 +36,7 @@ class _CallScreenState extends State<CallScreen> {
   void _onState() {
     if (widget.service.state.value == CallState.ended && mounted) {
       Navigator.of(context).maybePop();
-    } else {
+    } else if (mounted) {
       setState(() {});
     }
   }
@@ -48,32 +51,71 @@ class _CallScreenState extends State<CallScreen> {
   Widget build(BuildContext context) {
     final s = widget.service;
     final st = s.state.value;
+    final video = s.isVideo;
+    final peerId = widget.peerUserId ?? s.peerUserId;
+
     return Scaffold(
       backgroundColor: Colors.black,
       body: Stack(
         children: [
-          // Remote video fills the screen.
-          Positioned.fill(child: RTCVideoView(s.remoteRenderer, objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover)),
-          // Local preview.
-          Positioned(
-            right: 16,
-            top: 48,
-            width: 110,
-            height: 160,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: RTCVideoView(s.localRenderer, mirror: true),
+          if (video) ...[
+            Positioned.fill(
+              child: RTCVideoView(s.remoteRenderer,
+                  objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover),
             ),
-          ),
-          // Status text.
-          Positioned(
-            top: 60,
-            left: 24,
-            child: Text(
-              '${widget.title} • ${_label(st)}',
-              style: const TextStyle(color: Colors.white, fontSize: 18),
+            Positioned(
+              right: 16,
+              top: 48,
+              width: 110,
+              height: 160,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: RTCVideoView(s.localRenderer, mirror: true),
+              ),
             ),
-          ),
+          ] else
+            // Voice call: no video surfaces — a calm centered avatar + name + status.
+            Positioned.fill(
+              child: Container(
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Color(0xFF14323B), Color(0xFF0B1418)],
+                  ),
+                ),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    if (peerId != null)
+                      UserAvatar(userId: peerId, radius: 56, fallbackLabel: widget.title)
+                    else
+                      const CircleAvatar(radius: 56, child: Icon(Icons.person, size: 56)),
+                    const SizedBox(height: 20),
+                    Text(widget.title,
+                        style: const TextStyle(
+                            color: Colors.white, fontSize: 24, fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 8),
+                    Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                      const Icon(Icons.lock, size: 13, color: Colors.white54),
+                      const SizedBox(width: 4),
+                      Text(_label(st),
+                          style: const TextStyle(color: Colors.white60, fontSize: 15)),
+                    ]),
+                  ],
+                ),
+              ),
+            ),
+
+          // Status text (video overlay only — voice shows it under the name).
+          if (video)
+            Positioned(
+              top: 60,
+              left: 24,
+              child: Text('${widget.title} • ${_label(st)}',
+                  style: const TextStyle(color: Colors.white, fontSize: 18)),
+            ),
+
           // Controls.
           Align(
             alignment: Alignment.bottomCenter,
@@ -83,12 +125,8 @@ class _CallScreenState extends State<CallScreen> {
                   ? Row(
                       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                       children: [
-                        _btn(Icons.call_end, Colors.red, () async {
-                          await s.hangup();
-                        }),
-                        _btn(Icons.call, Colors.green, () async {
-                          await s.acceptIncoming();
-                        }),
+                        _btn(Icons.call_end, Colors.red, () async => s.hangup()),
+                        _btn(Icons.call, Colors.green, () async => s.acceptIncoming()),
                       ],
                     )
                   : Row(
@@ -98,10 +136,8 @@ class _CallScreenState extends State<CallScreen> {
                           await s.toggleMute();
                           setState(() => _muted = !_muted);
                         }),
-                        _btn(Icons.cameraswitch, Colors.white24, () => s.switchCamera()),
-                        _btn(Icons.call_end, Colors.red, () async {
-                          await s.hangup();
-                        }),
+                        if (video) _btn(Icons.cameraswitch, Colors.white24, () => s.switchCamera()),
+                        _btn(Icons.call_end, Colors.red, () async => s.hangup()),
                       ],
                     ),
             ),
@@ -113,7 +149,7 @@ class _CallScreenState extends State<CallScreen> {
 
   String _label(CallState s) => switch (s) {
         CallState.calling => 'Calling…',
-        CallState.ringing => 'Incoming call',
+        CallState.ringing => widget.service.isVideo ? 'Incoming video call' : 'Incoming voice call',
         CallState.connected => 'Connected',
         CallState.ended => 'Ended',
         CallState.idle => '',

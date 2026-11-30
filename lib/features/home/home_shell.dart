@@ -10,6 +10,7 @@ import '../chat/group_chat_screen.dart';
 import '../chat/chat_screen.dart';
 import '../calls/call_service.dart';
 import '../calls/call_screen.dart';
+import '../calls/call_log.dart';
 import '../gallery/gallery_screen.dart';
 import '../profile/user_avatar.dart';
 
@@ -46,8 +47,10 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   void _onCallState() {
     // Surface an incoming call full-screen.
     if (_calls!.state.value == CallState.ringing && mounted) {
+      final peer = _calls!.peerUserId;
       Navigator.of(context).push(MaterialPageRoute(
-        builder: (_) => CallScreen(service: _calls!, title: 'Incoming', incoming: true),
+        builder: (_) => CallScreen(
+            service: _calls!, title: 'Incoming', incoming: true, peerUserId: peer),
       ));
     }
   }
@@ -234,20 +237,138 @@ class _ChatsTabState extends ConsumerState<_ChatsTab> {
   }
 }
 
-class _CallsTab extends StatelessWidget {
+class _CallsTab extends ConsumerStatefulWidget {
   const _CallsTab();
   @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Calls')),
-        body: const Center(
-          child: Padding(
-            padding: EdgeInsets.all(24),
-            child: Text(
-              'Start an encrypted call from inside a chat (phone / video icons). '
-              'Incoming calls ring here automatically.',
-              textAlign: TextAlign.center,
+  ConsumerState<_CallsTab> createState() => _CallsTabState();
+}
+
+class _CallsTabState extends ConsumerState<_CallsTab> {
+  int _reloadKey = 0;
+
+  Future<(List<CallLog>, Map<String, String>)> _load() async {
+    final logs = await ref.read(callLogRepositoryProvider).listMine();
+    final handles = await ref.read(chatRepositoryProvider).memberHandles();
+    return (logs, handles);
+  }
+
+  static String _fmtWhen(DateTime d) {
+    final l = d.toLocal();
+    final now = DateTime.now();
+    final day = DateTime(l.year, l.month, l.day);
+    final today = DateTime(now.year, now.month, now.day);
+    final diff = today.difference(day).inDays;
+    final h = l.hour % 12 == 0 ? 12 : l.hour % 12;
+    final t = '$h:${l.minute.toString().padLeft(2, '0')} ${l.hour < 12 ? 'AM' : 'PM'}';
+    if (diff == 0) return t;
+    if (diff == 1) return 'Yesterday, $t';
+    const m = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+    return '${l.day} ${m[l.month - 1]}, $t';
+  }
+
+  static String _fmtDuration(int sec) {
+    if (sec <= 0) return '';
+    final m = sec ~/ 60, s = sec % 60;
+    return m > 0 ? '$m min ${s}s' : '${s}s';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final me = ref.read(supabaseServiceProvider).currentUser?.id ?? '';
+    return Scaffold(
+      appBar: AppBar(title: const Text('Calls')),
+      body: FutureBuilder<(List<CallLog>, Map<String, String>)>(
+        key: ValueKey(_reloadKey),
+        future: _load(),
+        builder: (context, snap) {
+          if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+          final (logs, handles) = snap.data!;
+          if (logs.isEmpty) {
+            return RefreshIndicator(
+              onRefresh: () async => setState(() => _reloadKey++),
+              child: ListView(children: const [
+                SizedBox(height: 120),
+                Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Text(
+                    'No calls yet.\nStart an encrypted call from inside a chat (phone / video icons).',
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+              ]),
+            );
+          }
+          return RefreshIndicator(
+            onRefresh: () async => setState(() => _reloadKey++),
+            child: ListView.builder(
+              itemCount: logs.length,
+              itemBuilder: (_, i) {
+                final c = logs[i];
+                final peer = c.peerFor(me);
+                final outgoing = c.outgoingFor(me);
+                final missed = c.status != CallStatus.completed && !outgoing;
+
+                final (icon, color) = switch ((outgoing, c.status)) {
+                  (true, _) => (Icons.call_made, Colors.green),
+                  (false, CallStatus.completed) => (Icons.call_received, Colors.blue),
+                  _ => (Icons.call_missed, Colors.red),
+                };
+                final label = outgoing
+                    ? 'Outgoing'
+                    : (c.status == CallStatus.completed
+                        ? 'Incoming'
+                        : (c.status == CallStatus.declined ? 'Declined' : 'Missed'));
+                final dur = _fmtDuration(c.durationSec);
+
+                return ListTile(
+                  leading: UserAvatar(userId: peer, fallbackLabel: handles[peer] ?? ''),
+                  title: Text('@${handles[peer] ?? 'user'}',
+                      style: TextStyle(color: missed ? Colors.red : null)),
+                  subtitle: Row(children: [
+                    Icon(icon, size: 15, color: color),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        '$label • ${_fmtWhen(c.createdAt)}${dur.isEmpty ? '' : ' • $dur'}',
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ]),
+                  trailing: Icon(c.video ? Icons.videocam : Icons.call,
+                      color: Theme.of(context).colorScheme.primary),
+                  onTap: () => _callBack(c.conversationId, c.video),
+                );
+              },
             ),
-          ),
-        ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _callBack(String conversationId, bool video) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+    try {
+      final peer = await ref.read(chatRepositoryProvider).conversationPeer(conversationId);
+      if (peer == null || peer.deviceId == null) {
+        messenger.showSnackBar(const SnackBar(content: Text('Can’t call yet — the other person needs to open the app once.')));
+        return;
+      }
+      final calls = ref.read(callServiceProvider);
+      await calls.init();
+      await calls.startCall(
+        conversationId: conversationId,
+        peerUserId: peer.userId,
+        peerDeviceId: peer.deviceId!,
+        video: video,
       );
+      navigator.push(MaterialPageRoute(
+        builder: (_) => CallScreen(
+            service: calls, title: '@${peer.handle}', peerUserId: peer.userId),
+      ));
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('Call failed: $e')));
+    }
+  }
 }

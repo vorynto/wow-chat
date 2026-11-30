@@ -6,7 +6,9 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 import '../../core/config/app_config.dart';
 import '../../core/config/device_id.dart';
 import '../../core/crypto/crypto_engine.dart';
+import '../../core/storage/app_lock.dart';
 import '../../core/supabase/supabase_service.dart';
+import 'call_log.dart';
 
 enum CallState { idle, calling, ringing, connected, ended }
 
@@ -34,6 +36,17 @@ class CallService {
   String? _peerDeviceId;
   String? _conversationId;
   bool _video = true;
+
+  /// Whether the active call is video (vs voice) — drives the call UI.
+  bool get isVideo => _video;
+  String? get peerUserId => _peerUserId;
+
+  // Call-history bookkeeping (the caller writes one row when the call ends).
+  late final CallLogRepository _logRepo = CallLogRepository(_supabase);
+  bool _outgoing = false;
+  DateTime? _connectedAt;
+  bool _remoteDeclined = false;
+  bool _logged = false;
 
   bool _inited = false;
   Future<void> init() async {
@@ -64,6 +77,11 @@ class CallService {
     _peerUserId = peerUserId;
     _peerDeviceId = peerDeviceId;
     _video = video;
+    _outgoing = true;
+    _connectedAt = null;
+    _remoteDeclined = false;
+    _logged = false;
+    AppLockService.instance.callActive = true;
     state.value = CallState.calling;
 
     await _crypto.ensureReady(_supabase);
@@ -71,7 +89,8 @@ class CallService {
 
     final offer = await _pc!.createOffer();
     await _pc!.setLocalDescription(offer);
-    await _send('offer', jsonEncode({'sdp': offer.sdp, 'type': offer.type}));
+    // Carry the voice/video choice so the callee opens the matching UI and camera.
+    await _send('offer', jsonEncode({'sdp': offer.sdp, 'type': offer.type, 'video': _video}));
   }
 
   // ───────────────────────── incoming call accept ─────────────────────────
@@ -81,6 +100,7 @@ class CallService {
     final answer = await _pc!.createAnswer();
     await _pc!.setLocalDescription(answer);
     await _send('answer', jsonEncode({'sdp': answer.sdp, 'type': answer.type}));
+    _connectedAt = DateTime.now();
     state.value = CallState.connected;
   }
 
@@ -173,12 +193,21 @@ class CallService {
         _conversationId = r['conversation_id'] as String;
         _peerUserId = fromUser;
         _peerDeviceId = fromDevice;
+        _outgoing = false;
+        _connectedAt = null;
+        _remoteDeclined = false;
+        _logged = false;
+        // Match the caller's choice (voice vs video) so we don't turn on the camera for a
+        // voice call. Defaults to voice if the field is absent.
+        _video = data['video'] == true;
+        AppLockService.instance.callActive = true;
         state.value = CallState.ringing;
         // Auto-answer is not done here; the UI calls acceptIncoming() which runs _onOffer.
         _pendingOffer = data;
         break;
       case 'answer':
         await _pc?.setRemoteDescription(RTCSessionDescription(data['sdp'], data['type']));
+        _connectedAt = DateTime.now();
         state.value = CallState.connected;
         break;
       case 'ice':
@@ -186,6 +215,8 @@ class CallService {
           data['candidate'], data['sdpMid'], data['sdpMLineIndex']));
         break;
       case 'hangup':
+        // Peer hung up before we connected => they declined our call.
+        if (_connectedAt == null) _remoteDeclined = true;
         await hangup(local: false);
         break;
     }
@@ -193,9 +224,9 @@ class CallService {
 
   Map<String, dynamic>? _pendingOffer;
 
-  /// UI calls this to answer a ringing call.
-  Future<void> acceptIncoming({bool video = true}) async {
-    _video = video;
+  /// UI calls this to answer a ringing call. The voice/video mode was already set from the
+  /// incoming offer, so we honour that rather than forcing video on.
+  Future<void> acceptIncoming() async {
     if (_pendingOffer != null) {
       await _onOffer(_pendingOffer!);
       _pendingOffer = null;
@@ -223,6 +254,8 @@ class CallService {
         await _send('hangup', '{}');
       } catch (_) {}
     }
+    AppLockService.instance.callActive = false;
+    await _writeCallLog();
     await _localStream?.dispose();
     await _pc?.close();
     _pc = null;
@@ -230,6 +263,38 @@ class CallService {
     localRenderer.srcObject = null;
     remoteRenderer.srcObject = null;
     state.value = CallState.ended;
+  }
+
+  /// The caller records one history row per call when it ends. The callee reads the same row
+  /// (RLS) and renders it from its own side, so we never double-log.
+  Future<void> _writeCallLog() async {
+    if (_logged || !_outgoing) return;
+    final peer = _peerUserId;
+    final conv = _conversationId;
+    if (peer == null || conv == null) return;
+    _logged = true;
+
+    final CallStatus status;
+    int duration = 0;
+    if (_connectedAt != null) {
+      status = CallStatus.completed;
+      duration = DateTime.now().difference(_connectedAt!).inSeconds;
+    } else if (_remoteDeclined) {
+      status = CallStatus.declined;
+    } else {
+      status = CallStatus.missed; // no answer / cancelled
+    }
+    try {
+      await _logRepo.log(
+        conversationId: conv,
+        toUser: peer,
+        video: _video,
+        status: status,
+        durationSec: duration,
+      );
+    } catch (_) {
+      // History is best-effort; never let it break ending a call.
+    }
   }
 
   Future<void> dispose() async {

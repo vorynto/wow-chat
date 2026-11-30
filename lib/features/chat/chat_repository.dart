@@ -34,6 +34,15 @@ class ChatRepository {
         .toList();
   }
 
+  /// Map of userId -> handle for everyone in the active workspace (RLS-scoped).
+  Future<Map<String, String>> memberHandles() async {
+    final rows = await _db.from('memberships').select('user_id, handle');
+    return {
+      for (final r in (rows as List))
+        r['user_id'] as String: (r['handle'] as String? ?? 'user'),
+    };
+  }
+
   /// The most recently registered device id for a user (1:1 targets a single device for now).
   Future<String?> primaryDeviceId(String userId) async {
     final row = await _db

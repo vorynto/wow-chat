@@ -34,6 +34,8 @@ class _VaultShellState extends State<VaultShell> with WidgetsBindingObserver {
     final leaving = state == AppLifecycleState.paused || state == AppLifecycleState.hidden;
     if (!leaving) return;
     final lock = AppLockService.instance;
+    // Don't lock out from under an active call (e.g. the screen turning off mid-call).
+    if (lock.callActive) return;
     // An in-app flow (image picker, open file) can background us on purpose — don't lock then.
     if (lock.consumeSuppress()) return;
     if (!_locked && lock.lockOnExit.value && mounted) {

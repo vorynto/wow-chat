@@ -22,6 +22,10 @@ class AppLockService {
   bool _suppressOnce = false;
   void suppressNextLeave() => _suppressOnce = true;
 
+  /// True while a call is active, so backgrounding (e.g. the screen turning off mid-call)
+  /// doesn't lock the vault out from under the call.
+  bool callActive = false;
+
   /// Returns true if the pending background event should be ignored (and clears the flag).
   bool consumeSuppress() {
     if (_suppressOnce) {

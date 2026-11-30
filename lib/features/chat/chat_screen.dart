@@ -10,6 +10,7 @@ import 'package:emoji_picker_flutter/emoji_picker_flutter.dart';
 import '../../core/providers.dart';
 import '../../core/storage/app_lock.dart';
 import '../calls/call_screen.dart';
+import '../calls/call_log.dart';
 import '../profile/user_avatar.dart';
 import 'gif_picker_screen.dart';
 import 'giphy_service.dart';
@@ -49,17 +50,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   final _scroll = ScrollController();
   int _lastCount = 0;
   late final Stream<List<ChatMessage>> _messages;
+  late final Stream<List<CallLog>> _callLogs;
 
   @override
   void initState() {
     super.initState();
-    // Create the message stream ONCE. Building it inside build() would resubscribe to Realtime
-    // on every setState (e.g. the send spinner), which briefly double-shows a just-sent message.
+    // Create the streams ONCE. Building them inside build() would resubscribe to Realtime on
+    // every setState (e.g. the send spinner), which briefly double-shows a just-sent message.
     _messages = ref.read(chatRepositoryProvider).watchMessages(
           conversationId: widget.conversationId,
           otherUserId: widget.otherUserId,
           otherDeviceId: widget.otherDeviceId,
         );
+    _callLogs = ref.read(callLogRepositoryProvider).watchForConversation(widget.conversationId);
   }
 
   @override
@@ -107,6 +110,48 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               style: const TextStyle(fontSize: 11, color: Colors.white70, fontWeight: FontWeight.w600)),
         ),
       );
+
+  static DateTime _tsOf(dynamic e) =>
+      e is ChatMessage ? e.createdAt : (e as CallLog).createdAt;
+
+  static String _callDuration(int sec) {
+    if (sec <= 0) return '';
+    final m = sec ~/ 60, s = sec % 60;
+    return m > 0 ? ' · $m:${s.toString().padLeft(2, '0')}' : ' · ${s}s';
+  }
+
+  /// A centered "call event" chip in the timeline (WhatsApp-style missed/incoming/outgoing).
+  Widget _callEventRow(CallLog c, String? me) {
+    final outgoing = me != null && c.outgoingFor(me);
+    final (icon, color) = switch ((outgoing, c.status)) {
+      (true, _) => (Icons.call_made, Colors.greenAccent),
+      (false, CallStatus.completed) => (Icons.call_received, Colors.lightBlueAccent),
+      _ => (Icons.call_missed, Colors.redAccent),
+    };
+    final label = outgoing
+        ? (c.video ? 'Outgoing video call' : 'Outgoing voice call')
+        : (c.status == CallStatus.completed
+            ? (c.video ? 'Incoming video call' : 'Incoming voice call')
+            : (c.status == CallStatus.declined ? 'Call declined' : 'Missed call'));
+    return Center(
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.35),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(c.video ? Icons.videocam : Icons.call, size: 16, color: color),
+          const SizedBox(width: 8),
+          Icon(icon, size: 13, color: color),
+          const SizedBox(width: 6),
+          Text('$label${_callDuration(c.durationSec)} · ${_fmtTime(c.createdAt)}',
+              style: const TextStyle(fontSize: 12, color: Colors.white70)),
+        ]),
+      ),
+    );
+  }
 
   Future<int> get _ttl async =>
       (await ref.read(privacyRepositoryProvider).load()).defaultMsgTtlSec;
@@ -344,7 +389,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     );
     if (!mounted) return;
     Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => CallScreen(service: calls, title: widget.title),
+      builder: (_) => CallScreen(
+          service: calls, title: widget.title, peerUserId: widget.otherUserId),
     ));
   }
 
@@ -467,26 +513,35 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               stream: _messages,
               builder: (context, snap) {
                 final msgs = snap.data ?? const <ChatMessage>[];
-                // Interleave day separators (messages are already oldest-first).
-                final items = <Object>[]; // DateTime = header, ChatMessage = bubble
-                DateTime? lastDay;
-                for (final m in msgs) {
-                  final d = m.createdAt.toLocal();
-                  final day = DateTime(d.year, d.month, d.day);
-                  if (lastDay == null || day != lastDay) { items.add(day); lastDay = day; }
-                  items.add(m);
-                }
-                // Auto-scroll to the newest message when the list grows.
-                if (msgs.length != _lastCount) { _lastCount = msgs.length; _scrollToBottom(); }
+                return StreamBuilder<List<CallLog>>(
+                  stream: _callLogs,
+                  builder: (context, csnap) {
+                    final calls = csnap.data ?? const <CallLog>[];
+                    // Merge messages + call events by time (oldest first, newest at bottom).
+                    final events = <dynamic>[...msgs, ...calls]
+                      ..sort((a, b) => _tsOf(a).compareTo(_tsOf(b)));
 
-                return ListView.builder(
-                  controller: _scroll,
-                  padding: const EdgeInsets.all(12),
-                  itemCount: items.length,
-                  itemBuilder: (_, i) {
-                    final item = items[i];
-                    if (item is DateTime) return _dayChip(item);
-                    final m = item as ChatMessage;
+                    // Interleave day separators.
+                    final items = <Object>[]; // DateTime=header, ChatMessage=bubble, CallLog=call
+                    DateTime? lastDay;
+                    for (final e in events) {
+                      final d = _tsOf(e).toLocal();
+                      final day = DateTime(d.year, d.month, d.day);
+                      if (lastDay == null || day != lastDay) { items.add(day); lastDay = day; }
+                      items.add(e as Object);
+                    }
+                    // Auto-scroll to the newest item when the list grows.
+                    if (events.length != _lastCount) { _lastCount = events.length; _scrollToBottom(); }
+
+                    return ListView.builder(
+                      controller: _scroll,
+                      padding: const EdgeInsets.all(12),
+                      itemCount: items.length,
+                      itemBuilder: (_, i) {
+                        final item = items[i];
+                        if (item is DateTime) return _dayChip(item);
+                        if (item is CallLog) return _callEventRow(item, me);
+                        final m = item as ChatMessage;
                     final mine = m.senderId == me;
                     final bubbleless = stickerIsBubbleless && (m.content?.isSticker ?? false);
                     return Align(
@@ -517,6 +572,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                           ),
                         ),
                       ),
+                        );
+                      },
                     );
                   },
                 );
