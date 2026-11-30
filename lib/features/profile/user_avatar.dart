@@ -59,6 +59,63 @@ class UserAvatar extends ConsumerWidget {
   }
 }
 
+/// Open a large, tappable-to-dismiss view of [userId]'s profile photo (WhatsApp-style). Falls
+/// back to a big initial/person glyph when they have no photo.
+Future<void> showUserAvatar(
+  BuildContext context,
+  WidgetRef ref, {
+  required String userId,
+  String? label,
+  bool isGroup = false,
+}) async {
+  final b64 = await ref.read(profileRepositoryProvider).avatarFor(userId);
+  final bytes = ProfileRepository.decode(b64);
+  if (!context.mounted) return;
+  await showDialog<void>(
+    context: context,
+    barrierColor: Colors.black87,
+    builder: (ctx) => GestureDetector(
+      onTap: () => Navigator.of(ctx).pop(),
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        body: SafeArea(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if ((label ?? '').isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 16),
+                  child: Text(label!,
+                      style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w600)),
+                ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: AspectRatio(
+                  aspectRatio: 1,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(16),
+                    child: bytes != null
+                        ? Image.memory(bytes, fit: BoxFit.cover)
+                        : Container(
+                            color: Theme.of(ctx).colorScheme.primary.withValues(alpha: 0.25),
+                            alignment: Alignment.center,
+                            child: Icon(isGroup ? Icons.group : Icons.person,
+                                size: 120, color: Colors.white70),
+                          ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 24),
+              const Text('Tap anywhere to close',
+                  style: TextStyle(color: Colors.white54, fontSize: 12)),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
 /// Let the user pick an image and store it as their profile picture. Returns true on success,
 /// false if they cancelled, and throws on a real failure.
 Future<bool> pickAndSetAvatar(WidgetRef ref) async {

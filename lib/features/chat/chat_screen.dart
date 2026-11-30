@@ -412,12 +412,30 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 0,
-        title: Row(
-          children: [
-            UserAvatar(userId: widget.otherUserId, radius: 18, fallbackLabel: widget.title),
-            const SizedBox(width: 10),
-            Expanded(child: Text(widget.title, overflow: TextOverflow.ellipsis)),
-          ],
+        title: InkWell(
+          onTap: () => showUserAvatar(context, ref,
+              userId: widget.otherUserId, label: widget.title),
+          child: Row(
+            children: [
+              UserAvatar(userId: widget.otherUserId, radius: 18, fallbackLabel: widget.title),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(widget.title, overflow: TextOverflow.ellipsis),
+                    Row(mainAxisSize: MainAxisSize.min, children: [
+                      Icon(Icons.lock, size: 11, color: Colors.white.withValues(alpha: 0.7)),
+                      const SizedBox(width: 3),
+                      Text('end-to-end encrypted',
+                          style: TextStyle(fontSize: 11, color: Colors.white.withValues(alpha: 0.7))),
+                    ]),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
         actions: [
           IconButton(icon: const Icon(Icons.call), onPressed: () => _startCall(video: false)),
