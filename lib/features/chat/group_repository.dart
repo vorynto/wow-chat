@@ -134,14 +134,17 @@ class GroupRepository {
         .from('messages')
         .stream(primaryKey: ['id'])
         .eq('conversation_id', conversationId)
-        .order('created_at')
+        // Realtime stream .order() defaults to DESCENDING; force ascending so newest is at bottom.
+        .order('created_at', ascending: true)
         .asyncMap((rows) async {
           await _crypto.ensureReady(_supabase);
           final me = _supabase.currentUser!.id;
           final now = DateTime.now().toUtc();
           final out = <ChatMessage>[];
+          final seen = <String>{};
           for (final r in rows) {
             final id = r['id'] as String;
+            if (!seen.add(id)) continue;
             final senderId = r['sender_id'] as String;
             final senderDevice = r['sender_device'] as String?;
             final exp = r['expires_at'] == null ? null : DateTime.parse(r['expires_at'] as String);

@@ -19,6 +19,13 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   final _scroll = ScrollController();
   int _lastCount = 0;
   bool _sending = false;
+  late final Stream<List<ChatMessage>> _messages;
+
+  @override
+  void initState() {
+    super.initState();
+    _messages = ref.read(groupRepositoryProvider).watchGroupMessages(widget.conversationId);
+  }
 
   @override
   void dispose() {
@@ -84,14 +91,13 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   @override
   Widget build(BuildContext context) {
     final me = ref.read(supabaseServiceProvider).currentUser?.id;
-    final repo = ref.read(groupRepositoryProvider);
     return Scaffold(
       appBar: AppBar(title: Text(widget.title)),
       body: Column(
         children: [
           Expanded(
             child: StreamBuilder<List<ChatMessage>>(
-              stream: repo.watchGroupMessages(widget.conversationId),
+              stream: _messages,
               builder: (context, snap) {
                 final msgs = snap.data ?? const <ChatMessage>[];
                 final items = <Object>[]; // DateTime = header, ChatMessage = bubble

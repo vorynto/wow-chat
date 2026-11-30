@@ -48,6 +48,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   ReplyRef? _replyTo;
   final _scroll = ScrollController();
   int _lastCount = 0;
+  late final Stream<List<ChatMessage>> _messages;
+
+  @override
+  void initState() {
+    super.initState();
+    // Create the message stream ONCE. Building it inside build() would resubscribe to Realtime
+    // on every setState (e.g. the send spinner), which briefly double-shows a just-sent message.
+    _messages = ref.read(chatRepositoryProvider).watchMessages(
+          conversationId: widget.conversationId,
+          otherUserId: widget.otherUserId,
+          otherDeviceId: widget.otherDeviceId,
+        );
+  }
 
   @override
   void dispose() {
@@ -407,7 +420,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   @override
   Widget build(BuildContext context) {
     final me = ref.read(supabaseServiceProvider).currentUser?.id;
-    final repo = ref.read(chatRepositoryProvider);
     final stickerIsBubbleless = true;
     return Scaffold(
       appBar: AppBar(
@@ -452,11 +464,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         children: [
           Expanded(
             child: StreamBuilder<List<ChatMessage>>(
-              stream: repo.watchMessages(
-                conversationId: widget.conversationId,
-                otherUserId: widget.otherUserId,
-                otherDeviceId: widget.otherDeviceId,
-              ),
+              stream: _messages,
               builder: (context, snap) {
                 final msgs = snap.data ?? const <ChatMessage>[];
                 // Interleave day separators (messages are already oldest-first).

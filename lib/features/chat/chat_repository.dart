@@ -222,13 +222,17 @@ class ChatRepository {
         .from('messages')
         .stream(primaryKey: ['id'])
         .eq('conversation_id', conversationId)
-        .order('created_at')
+        // NOTE: the realtime stream's .order() defaults to DESCENDING, which would put the
+        // newest message on top. Force ascending so the latest sits at the bottom (WhatsApp).
+        .order('created_at', ascending: true)
         .asyncMap((rows) async {
           await _ensureCrypto();
           final me = _supabase.currentUser!.id;
           final out = <ChatMessage>[];
+          final seen = <String>{}; // guard against any duplicate row id in a snapshot
           final now = DateTime.now().toUtc();
           for (final r in rows) {
+            if (!seen.add(r['id'] as String)) continue;
             final id = r['id'] as String;
             final senderId = r['sender_id'] as String;
             var failed = false;
