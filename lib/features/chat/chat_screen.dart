@@ -8,7 +8,9 @@ import 'package:path_provider/path_provider.dart';
 import 'package:emoji_picker_flutter/emoji_picker_flutter.dart';
 
 import '../../core/providers.dart';
+import '../../core/storage/app_lock.dart';
 import '../calls/call_screen.dart';
+import '../profile/user_avatar.dart';
 import 'gif_picker_screen.dart';
 import 'giphy_service.dart';
 import 'message_content.dart';
@@ -148,6 +150,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   Future<void> _attach() async {
+    AppLockService.instance.suppressNextLeave();
     final res = await FilePicker.platform.pickFiles(withData: true);
     if (res == null || res.files.isEmpty || res.files.first.bytes == null) return;
     final f = res.files.first;
@@ -225,6 +228,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       final dir = await getTemporaryDirectory();
       final file = File('${dir.path}/${c.mediaName ?? m.id}');
       await file.writeAsBytes(bytes);
+      AppLockService.instance.suppressNextLeave();
       await OpenFilex.open(file.path);
     } catch (e) {
       if (mounted) {
@@ -407,7 +411,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final stickerIsBubbleless = true;
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.title),
+        titleSpacing: 0,
+        title: Row(
+          children: [
+            UserAvatar(userId: widget.otherUserId, radius: 18, fallbackLabel: widget.title),
+            const SizedBox(width: 10),
+            Expanded(child: Text(widget.title, overflow: TextOverflow.ellipsis)),
+          ],
+        ),
         actions: [
           IconButton(icon: const Icon(Icons.call), onPressed: () => _startCall(video: false)),
           IconButton(icon: const Icon(Icons.videocam), onPressed: () => _startCall(video: true)),

@@ -6,6 +6,7 @@ import 'package:photo_manager/photo_manager.dart';
 import 'package:video_player/video_player.dart';
 
 import '../../core/providers.dart';
+import '../../core/storage/app_lock.dart';
 import 'device_media_picker.dart';
 import 'device_media_service.dart';
 import 'gallery_repository.dart';
@@ -49,6 +50,7 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
     // If the OS granted only partial access, let the user add/grant more so the full library
     // shows up instead of just a few photos.
     if (await _media.hasLimitedAccess()) {
+      AppLockService.instance.suppressNextLeave();
       await _media.presentLimitedPicker();
     }
     final assets = await _media.recentAssets();
@@ -61,6 +63,7 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
     setState(() => _importing = true);
     try {
       // One-time "All files access" so originals can be deleted with no per-photo dialog.
+      AppLockService.instance.suppressNextLeave();
       final canDelete = await _media.requestAllFilesAccess();
 
       final importedIds = <String>[];

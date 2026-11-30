@@ -1,26 +1,51 @@
 import 'package:flutter/material.dart';
 
+import '../../core/storage/app_lock.dart';
 import '../stealth/stealth_gate.dart';
 import '../auth/auth_gate.dart';
 
-/// Wraps the hidden chat app. Turns on screenshot protection (FLAG_SECURE) while the vault is
-/// open and clears it when the user returns to the To-Do decoy, so the decoy itself looks
-/// like an ordinary app (a to-do app that blocks screenshots would be a tell).
+/// Wraps the hidden chat app. Two jobs:
+///  1. Turns on screenshot protection (FLAG_SECURE) while the vault is open and clears it when
+///     the user returns to the To-Do decoy (a to-do app that blocks screenshots would be a tell).
+///  2. Auto-locks: when "lock when I leave" is on (Settings), leaving the app — switching apps,
+///     going home, or locking the phone — pops straight back to the To-Do screen, so a glance
+///     at recent apps or an unlocked phone never shows the chat.
 class VaultShell extends StatefulWidget {
   const VaultShell({super.key});
   @override
   State<VaultShell> createState() => _VaultShellState();
 }
 
-class _VaultShellState extends State<VaultShell> {
+class _VaultShellState extends State<VaultShell> with WidgetsBindingObserver {
+  bool _locked = false;
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     StealthGate.enableSecureFlag();
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // `paused`/`hidden` mean the vault left the foreground (app switcher, home, screen lock).
+    // We deliberately skip `inactive`, which also fires for transient overlays like permission
+    // dialogs and the keyboard. Screenshot protection already hides the recents thumbnail.
+    final leaving = state == AppLifecycleState.paused || state == AppLifecycleState.hidden;
+    if (!leaving) return;
+    final lock = AppLockService.instance;
+    // An in-app flow (image picker, open file) can background us on purpose — don't lock then.
+    if (lock.consumeSuppress()) return;
+    if (!_locked && lock.lockOnExit.value && mounted) {
+      _locked = true;
+      // Pop everything above the decoy (this route and any chat pushed over it).
+      Navigator.of(context).popUntil((r) => r.isFirst);
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     StealthGate.disableSecureFlag();
     super.dispose();
   }

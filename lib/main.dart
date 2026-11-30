@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core/config/app_config.dart';
+import 'core/storage/app_lock.dart';
 import 'core/supabase/supabase_service.dart';
 import 'app.dart';
 
@@ -11,6 +12,10 @@ Future<void> main() async {
   // NOTE: screenshot protection (FLAG_SECURE) is applied only once the hidden chat is open
   // (see VaultShell), not on the To-Do decoy — a to-do app that blocks screenshots would be
   // a tell.
+
+  // Load the "lock when I leave the app" preference up front so the vault can enforce it the
+  // moment it opens.
+  await AppLockService.instance.load();
 
   if (AppConfig.isConfigured) {
     await SupabaseService.init();

@@ -3,6 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/providers.dart';
 import '../../core/storage/access_code.dart';
+import '../../core/storage/app_lock.dart';
+import '../profile/profile_repository.dart';
+import '../profile/user_avatar.dart';
 import '../stealth/stealth_gate.dart';
 import '../workspace/workspace_screen.dart';
 import 'privacy_settings.dart';
@@ -27,6 +30,24 @@ class _PrivacyScreenState extends ConsumerState<PrivacyScreen> {
   Future<void> _load() async {
     final s = await ref.read(privacyRepositoryProvider).load();
     if (mounted) setState(() => _s = s);
+  }
+
+  Future<void> _changeAvatar() async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final ok = await pickAndSetAvatar(ref);
+      if (ok && mounted) {
+        messenger.showSnackBar(const SnackBar(content: Text('Profile photo updated')));
+      }
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('Could not set photo: $e')));
+    }
+  }
+
+  Future<void> _removeAvatar() async {
+    try {
+      await ref.read(profileRepositoryProvider).removeMyAvatar();
+    } catch (_) {}
   }
 
   Future<void> _changeCode() async {
@@ -162,6 +183,28 @@ class _PrivacyScreenState extends ConsumerState<PrivacyScreen> {
           ? const Center(child: CircularProgressIndicator())
           : ListView(
               children: [
+                const _Section('Profile'),
+                Builder(builder: (context) {
+                  final uid = ref.read(supabaseServiceProvider).currentUser?.id;
+                  return ListTile(
+                    leading: uid == null
+                        ? const CircleAvatar(radius: 24, child: Icon(Icons.person))
+                        : UserAvatar(userId: uid, radius: 24),
+                    title: const Text('Profile photo'),
+                    subtitle: const Text('Shown to your contacts in chats'),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: 'Remove',
+                          icon: const Icon(Icons.delete_outline),
+                          onPressed: _removeAvatar,
+                        ),
+                        FilledButton.tonal(onPressed: _changeAvatar, child: const Text('Change')),
+                      ],
+                    ),
+                  );
+                }),
                 const _Section('Visibility'),
                 SwitchListTile(
                   title: const Text('Last seen'),
@@ -214,6 +257,16 @@ class _PrivacyScreenState extends ConsumerState<PrivacyScreen> {
                   subtitle: const Text('Hide content in screenshots and recents'),
                   value: s.blockScreenshots,
                   onChanged: (v) => _update(s.copyWith(blockScreenshots: v)),
+                ),
+                ValueListenableBuilder<bool>(
+                  valueListenable: AppLockService.instance.lockOnExit,
+                  builder: (_, locked, __) => SwitchListTile(
+                    title: const Text('Lock when I leave the app'),
+                    subtitle: const Text(
+                        'Return to the To-Do screen as soon as you switch apps or lock the phone'),
+                    value: locked,
+                    onChanged: (v) => AppLockService.instance.setLockOnExit(v),
+                  ),
                 ),
                 const _Section('Workspace'),
                 ListTile(

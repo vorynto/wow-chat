@@ -1,0 +1,44 @@
+import 'package:flutter/foundation.dart';
+
+import 'secure_store.dart';
+
+/// Controls whether the hidden chat app re-locks (returns to the To-Do decoy) as soon as the
+/// user leaves it — switching apps, going to the home screen, or locking the phone. Kept in
+/// Keystore-backed secure storage so it survives restarts, reads instantly (no network), and
+/// can be toggled from the Settings page. Security-first: on by default.
+class AppLockService {
+  AppLockService._();
+  static final instance = AppLockService._();
+
+  static const _key = 'lock_on_exit';
+  final _store = SecureStore.instance;
+
+  /// Live value so the Settings switch and the vault lifecycle watcher stay in sync.
+  final lockOnExit = ValueNotifier<bool>(true);
+
+  /// Set just before an in-app action deliberately sends the app to the background (image
+  /// picker, opening a received file), so returning from it doesn't trip the auto-lock. It is
+  /// consumed by the first background event that follows.
+  bool _suppressOnce = false;
+  void suppressNextLeave() => _suppressOnce = true;
+
+  /// Returns true if the pending background event should be ignored (and clears the flag).
+  bool consumeSuppress() {
+    if (_suppressOnce) {
+      _suppressOnce = false;
+      return true;
+    }
+    return false;
+  }
+
+  /// Load the stored preference once at startup. Absent = default on.
+  Future<void> load() async {
+    final v = await _store.read(_key);
+    lockOnExit.value = v == null ? true : v == '1';
+  }
+
+  Future<void> setLockOnExit(bool enabled) async {
+    lockOnExit.value = enabled;
+    await _store.write(_key, enabled ? '1' : '0');
+  }
+}

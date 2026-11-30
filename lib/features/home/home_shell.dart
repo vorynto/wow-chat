@@ -11,6 +11,7 @@ import '../chat/chat_screen.dart';
 import '../calls/call_service.dart';
 import '../calls/call_screen.dart';
 import '../gallery/gallery_screen.dart';
+import '../profile/user_avatar.dart';
 
 /// Main app shell once signed in + onboarded. Chats / Calls / Settings.
 class HomeShell extends ConsumerStatefulWidget {
@@ -161,24 +162,34 @@ class _ChatsTabState extends ConsumerState<_ChatsTab> {
             itemCount: convs.length,
             itemBuilder: (_, i) {
               final c = convs[i];
-              return ListTile(
-                leading: CircleAvatar(child: Icon(c.isGroup ? Icons.group : Icons.person)),
-                title: c.isGroup
-                    ? const Text('Group')
-                    : FutureBuilder(
-                        future: repo.conversationPeer(c.id),
-                        builder: (_, s) => Text(s.data == null ? 'Chat' : '@${s.data!.handle}'),
-                      ),
-                subtitle: Text('Encrypted • ${c.createdAt.toLocal().toString().substring(0, 16)}'),
-                onTap: () {
-                  if (c.isGroup) {
+              if (c.isGroup) {
+                return ListTile(
+                  leading: const UserAvatar(userId: '', isGroup: true),
+                  title: const Text('Group'),
+                  subtitle: Text('Encrypted • ${c.createdAt.toLocal().toString().substring(0, 16)}'),
+                  onTap: () {
                     Navigator.of(context).push(MaterialPageRoute(
-                      builder: (_) => GroupChatScreen(conversationId: c.id, title: 'Group')));
-                  } else {
-                    _openDirect(c);
-                  }
+                        builder: (_) => GroupChatScreen(conversationId: c.id, title: 'Group')));
+                  },
+                  onLongPress: () => _delete(c),
+                );
+              }
+              return FutureBuilder(
+                future: repo.conversationPeer(c.id),
+                builder: (_, s) {
+                  final peer = s.data;
+                  final handle = peer == null ? 'Chat' : '@${peer.handle}';
+                  return ListTile(
+                    leading: peer == null
+                        ? const UserAvatar(userId: '')
+                        : UserAvatar(userId: peer.userId, fallbackLabel: peer.handle),
+                    title: Text(handle),
+                    subtitle: Text(
+                        'Encrypted • ${c.createdAt.toLocal().toString().substring(0, 16)}'),
+                    onTap: () => _openDirect(c),
+                    onLongPress: () => _delete(c),
+                  );
                 },
-                onLongPress: () => _delete(c),
               );
             },
           );
