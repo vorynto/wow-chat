@@ -52,6 +52,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   int _lastCount = 0;
   late final Stream<List<ChatMessage>> _messages;
   late final Stream<List<CallLog>> _callLogs;
+  bool _readReceipts = false;
+  bool _marking = false;
 
   @override
   void initState() {
@@ -64,6 +66,37 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           otherDeviceId: widget.otherDeviceId,
         );
     _callLogs = ref.read(callLogRepositoryProvider).watchForConversation(widget.conversationId);
+    // Whether WE send blue (read) receipts. If off, the other side only ever sees double ticks.
+    ref.read(privacyRepositoryProvider).load().then((s) {
+      if (mounted) setState(() => _readReceipts = s.readReceipts);
+    });
+  }
+
+  /// When the other side's messages are on screen, acknowledge them: read (blue) if our
+  /// read-receipts are on, otherwise just delivered (double). Guarded so we don't spam the RPC.
+  void _ackIncoming(List<ChatMessage> msgs, String? me) {
+    if (me == null || _marking) return;
+    final incoming = msgs.where((m) => m.senderId != me);
+    final needRead = _readReceipts && incoming.any((m) => m.readAt == null);
+    final needDelivered = incoming.any((m) => m.deliveredAt == null);
+    if (!needRead && !needDelivered) return;
+    _marking = true;
+    final repo = ref.read(chatRepositoryProvider);
+    final fut = _readReceipts
+        ? repo.markRead(widget.conversationId)
+        : repo.markDelivered(widget.conversationId);
+    fut.whenComplete(() => _marking = false);
+  }
+
+  /// Delivery/read ticks for OUR OWN messages (WhatsApp-style).
+  Widget _ticks(ChatMessage m) {
+    final read = m.readAt != null;
+    final delivered = m.deliveredAt != null;
+    return Icon(
+      delivered || read ? Icons.done_all : Icons.check,
+      size: 13,
+      color: read ? const Color(0xFF53BDEB) : Colors.white.withValues(alpha: 0.6),
+    );
   }
 
   @override
@@ -534,6 +567,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     }
                     // Auto-scroll to the newest item when the list grows.
                     if (events.length != _lastCount) { _lastCount = events.length; _scrollToBottom(); }
+                    // Acknowledge the other side's messages now that they're on screen.
+                    _ackIncoming(msgs, me);
 
                     return ListView.builder(
                       controller: _scroll,
@@ -568,8 +603,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                             children: [
                               _body(m, mine, me),
                               const SizedBox(height: 2),
-                              Text(_fmtTime(m.createdAt),
-                                  style: TextStyle(fontSize: 10, color: Colors.white.withValues(alpha: 0.6))),
+                              Row(mainAxisSize: MainAxisSize.min, children: [
+                                Text(_fmtTime(m.createdAt),
+                                    style: TextStyle(
+                                        fontSize: 10, color: Colors.white.withValues(alpha: 0.6))),
+                                if (mine) ...[
+                                  const SizedBox(width: 4),
+                                  _ticks(m),
+                                ],
+                              ]),
                             ],
                           ),
                         ),

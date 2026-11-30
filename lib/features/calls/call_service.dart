@@ -25,6 +25,9 @@ class CallService {
   final state = ValueNotifier<CallState>(CallState.idle);
   final localRenderer = RTCVideoRenderer();
   final remoteRenderer = RTCVideoRenderer();
+  final muted = ValueNotifier<bool>(false);
+  // Audio route: false = earpiece (default for voice), true = loudspeaker.
+  final speakerOn = ValueNotifier<bool>(false);
 
   RTCPeerConnection? _pc;
   MediaStream? _localStream;
@@ -81,6 +84,8 @@ class CallService {
     _connectedAt = null;
     _remoteDeclined = false;
     _logged = false;
+    muted.value = false;
+    speakerOn.value = video; // video → loudspeaker; voice → earpiece
     AppLockService.instance.callActive = true;
     state.value = CallState.calling;
 
@@ -101,6 +106,7 @@ class CallService {
     await _pc!.setLocalDescription(answer);
     await _send('answer', jsonEncode({'sdp': answer.sdp, 'type': answer.type}));
     _connectedAt = DateTime.now();
+    await _applyAudioRoute();
     state.value = CallState.connected;
   }
 
@@ -200,6 +206,8 @@ class CallService {
         // Match the caller's choice (voice vs video) so we don't turn on the camera for a
         // voice call. Defaults to voice if the field is absent.
         _video = data['video'] == true;
+        muted.value = false;
+        speakerOn.value = _video;
         AppLockService.instance.callActive = true;
         state.value = CallState.ringing;
         // Auto-answer is not done here; the UI calls acceptIncoming() which runs _onOffer.
@@ -208,6 +216,7 @@ class CallService {
       case 'answer':
         await _pc?.setRemoteDescription(RTCSessionDescription(data['sdp'], data['type']));
         _connectedAt = DateTime.now();
+        await _applyAudioRoute();
         state.value = CallState.connected;
         break;
       case 'ice':
@@ -237,8 +246,24 @@ class CallService {
   Future<void> toggleMute() async {
     final audio = _localStream?.getAudioTracks();
     if (audio != null && audio.isNotEmpty) {
-      audio.first.enabled = !audio.first.enabled;
+      final next = !audio.first.enabled;
+      audio.first.enabled = next;
+      muted.value = !next;
     }
+  }
+
+  /// Toggle loudspeaker vs earpiece (voice calls default to earpiece).
+  Future<void> setSpeaker(bool on) async {
+    speakerOn.value = on;
+    try {
+      await Helper.setSpeakerphoneOn(on);
+    } catch (_) {}
+  }
+
+  Future<void> _applyAudioRoute() async {
+    try {
+      await Helper.setSpeakerphoneOn(speakerOn.value);
+    } catch (_) {}
   }
 
   Future<void> switchCamera() async {

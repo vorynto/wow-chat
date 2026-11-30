@@ -25,8 +25,6 @@ class CallScreen extends StatefulWidget {
 }
 
 class _CallScreenState extends State<CallScreen> {
-  bool _muted = false;
-
   @override
   void initState() {
     super.initState();
@@ -132,10 +130,18 @@ class _CallScreenState extends State<CallScreen> {
                   : Row(
                       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                       children: [
-                        _btn(_muted ? Icons.mic_off : Icons.mic, Colors.white24, () async {
-                          await s.toggleMute();
-                          setState(() => _muted = !_muted);
-                        }),
+                        ValueListenableBuilder<bool>(
+                          valueListenable: s.muted,
+                          builder: (_, m, __) => _btn(m ? Icons.mic_off : Icons.mic,
+                              m ? Colors.white : Colors.white24, () => s.toggleMute()),
+                        ),
+                        ValueListenableBuilder<bool>(
+                          valueListenable: s.speakerOn,
+                          builder: (_, spk, __) => _btn(
+                              spk ? Icons.volume_up : Icons.hearing,
+                              spk ? Colors.white : Colors.white24,
+                              () => s.setSpeaker(!spk)),
+                        ),
                         if (video) _btn(Icons.cameraswitch, Colors.white24, () => s.switchCamera()),
                         _btn(Icons.call_end, Colors.red, () async => s.hangup()),
                       ],

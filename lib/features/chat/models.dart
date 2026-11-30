@@ -35,6 +35,8 @@ class ChatMessage {
     this.expiresAt,
     this.decryptFailed = false,
     this.content,
+    this.deliveredAt,
+    this.readAt,
   });
 
   final String id;
@@ -46,4 +48,6 @@ class ChatMessage {
   final DateTime? expiresAt;
   final bool decryptFailed;
   final MessageContent? content;
+  final DateTime? deliveredAt; // other side received it (double tick)
+  final DateTime? readAt; // other side read it (blue tick)
 }

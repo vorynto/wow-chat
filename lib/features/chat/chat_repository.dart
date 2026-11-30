@@ -65,6 +65,21 @@ class ChatRepository {
     await _db.from('messages').delete().eq('id', messageId);
   }
 
+  /// Mark the other side's messages as delivered (double tick) — call when they arrive.
+  Future<void> markDelivered(String conversationId) async {
+    try {
+      await _db.rpc('mark_messages_delivered', params: {'p_conversation': conversationId});
+    } catch (_) {}
+  }
+
+  /// Mark the other side's messages as read (blue tick) — call while the chat is on screen,
+  /// honoring the viewer's read-receipts setting.
+  Future<void> markRead(String conversationId) async {
+    try {
+      await _db.rpc('mark_messages_read', params: {'p_conversation': conversationId});
+    } catch (_) {}
+  }
+
   /// The other participant of a 1:1 conversation (for reopening from the chat list).
   Future<({String userId, String handle, String? deviceId})?> conversationPeer(
       String conversationId) async {
@@ -274,6 +289,8 @@ class ChatRepository {
               mediaPath: r['media_path'] as String?,
               expiresAt: r['expires_at'] == null ? null : DateTime.parse(r['expires_at'] as String),
               decryptFailed: failed,
+              deliveredAt: r['delivered_at'] == null ? null : DateTime.parse(r['delivered_at'] as String),
+              readAt: r['read_at'] == null ? null : DateTime.parse(r['read_at'] as String),
             ));
           }
           return out;
