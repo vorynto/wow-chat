@@ -14,6 +14,7 @@ import '../calls/call_log.dart';
 import '../profile/user_avatar.dart';
 import 'gif_picker_screen.dart';
 import 'giphy_service.dart';
+import 'link_text.dart';
 import 'message_content.dart';
 import 'models.dart';
 
@@ -453,10 +454,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       main = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         _mediaInline(m),
         if ((c.caption ?? '').isNotEmpty)
-          Padding(padding: const EdgeInsets.only(top: 4), child: Text(c.caption!)),
+          Padding(padding: const EdgeInsets.only(top: 4), child: LinkText(c.caption!)),
       ]);
     } else {
-      main = Text(m.text ?? (mine ? '[sent]' : '…'));
+      final t = m.text ?? (mine ? '[sent]' : '…');
+      main = LinkText(t);
     }
 
     if (reply == null) return main;

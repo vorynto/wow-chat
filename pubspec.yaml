@@ -29,6 +29,7 @@ dependencies:
   # Media & document sharing
   file_picker: ^8.1.2
   open_filex: ^4.5.0
+  url_launcher: ^6.3.0            # open links shared in chat
 
   # Rich chat: emoji picker + GIF search (Giphy)
   emoji_picker_flutter: ^3.1.0

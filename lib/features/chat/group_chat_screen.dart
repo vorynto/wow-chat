@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/providers.dart';
+import 'link_text.dart';
 import 'models.dart';
 
 /// A group conversation (sender-key encrypted). Text only for now.
@@ -132,9 +133,9 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Text(m.decryptFailed
-                                ? '[unable to decrypt]'
-                                : (m.text ?? (mine ? '[sent]' : '…'))),
+                            m.decryptFailed
+                                ? const Text('[unable to decrypt]')
+                                : LinkText(m.text ?? (mine ? '[sent]' : '…')),
                             const SizedBox(height: 2),
                             Text(_fmtTime(m.createdAt),
                                 style: TextStyle(fontSize: 10, color: Colors.white.withValues(alpha: 0.6))),
