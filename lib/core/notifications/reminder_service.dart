@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
@@ -91,5 +93,51 @@ class ReminderService {
     try {
       await _plugin.cancel(idFor(taskId));
     } catch (_) {}
+  }
+
+  // ─────────────── disguised new-message notification ───────────────
+
+  static const _taskChannelId = 'mytodo_tasks';
+  static const _disguisedId = 90001; // fixed id so repeats collapse into one notification
+  static const _disguised = <String>[
+    'Time to finish your task!',
+    'You have pending tasks today.',
+    'Don’t forget to add a new task.',
+    'A task needs your attention.',
+    'Reminder: review your to-do list.',
+    'Your tasks are waiting for you.',
+    'Stay on track — check your tasks.',
+    'A new task is ready to be added.',
+  ];
+
+  /// Posts a notification that looks like an ordinary To-Do reminder. Used to alert the user to
+  /// a new chat message without revealing anything — tapping it just opens the To-Do app.
+  /// Dismissible (can be cleared) and uses a fixed id so it never stacks.
+  Future<void> showDisguisedMessageAlert() async {
+    await init();
+    if (!_ready) return;
+    final body = _disguised[Random().nextInt(_disguised.length)];
+    try {
+      await _plugin.show(
+        _disguisedId,
+        'My Todo',
+        body,
+        const NotificationDetails(
+          android: AndroidNotificationDetails(
+            _taskChannelId,
+            'Tasks',
+            channelDescription: 'Task reminders from My Todo.',
+            importance: Importance.high,
+            priority: Priority.high,
+            playSound: true,
+            // Not ongoing: the user can swipe it away.
+            ongoing: false,
+            autoCancel: true,
+          ),
+        ),
+      );
+    } catch (e) {
+      if (kDebugMode) debugPrint('disguised alert failed: $e');
+    }
   }
 }

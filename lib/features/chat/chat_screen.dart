@@ -19,6 +19,7 @@ import '../profile/user_avatar.dart';
 import 'gif_picker_screen.dart';
 import 'giphy_service.dart';
 import 'link_text.dart';
+import 'message_notifier.dart';
 import 'message_content.dart';
 import 'models.dart';
 
@@ -122,6 +123,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           otherDeviceId: widget.otherDeviceId,
         );
     _callLogs = ref.read(callLogRepositoryProvider).watchForConversation(widget.conversationId);
+    // Suppress disguised message alerts for the chat we're actively viewing.
+    MessageNotifier.instance.activeConversationId = widget.conversationId;
     // Whether WE send blue (read) receipts. If off, the other side only ever sees double ticks.
     ref.read(privacyRepositoryProvider).load().then((s) {
       if (mounted) setState(() => _readReceipts = s.readReceipts);
@@ -157,6 +160,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   @override
   void dispose() {
+    if (MessageNotifier.instance.activeConversationId == widget.conversationId) {
+      MessageNotifier.instance.activeConversationId = null;
+    }
     _scroll.dispose();
     _input.dispose();
     super.dispose();

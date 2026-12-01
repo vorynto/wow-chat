@@ -6,6 +6,7 @@ import 'core/config/app_config.dart';
 import 'core/notifications/reminder_service.dart';
 import 'core/storage/app_lock.dart';
 import 'core/supabase/supabase_service.dart';
+import 'features/chat/message_notifier.dart';
 import 'app.dart';
 
 Future<void> main() async {
@@ -27,6 +28,8 @@ Future<void> main() async {
 
   if (AppConfig.isConfigured) {
     await SupabaseService.init();
+    // Watch for incoming chat messages and surface disguised To-Do notifications.
+    MessageNotifier.instance.start();
   }
 
   runApp(const ProviderScope(child: WowChatApp()));
