@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../../core/notifications/reminder_service.dart';
+import '../../core/storage/app_lock.dart';
 import '../../core/supabase/supabase_service.dart';
 
 /// Watches for incoming chat messages while the app process is alive and posts a DISGUISED
@@ -78,6 +79,7 @@ class MessageNotifier {
   }
 
   void _maybeAlert() {
+    if (!AppLockService.instance.messageAlerts.value) return; // turned off in Settings
     final now = DateTime.now();
     if (_lastAlertAt != null && now.difference(_lastAlertAt!) < _window) return;
     _lastAlertAt = now;
