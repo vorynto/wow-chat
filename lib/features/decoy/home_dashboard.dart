@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 
+import 'dart:typed_data';
+
 import 'categories_controller.dart';
 import 'category_model.dart';
 import 'task_model.dart';
 import 'tasks_controller.dart';
+import 'todo_profile.dart';
 
 class HomeDashboard extends StatelessWidget {
   const HomeDashboard({super.key, required this.onViewTasks});
@@ -23,14 +26,30 @@ class HomeDashboard extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(20, 12, 20, 120),
             children: [
               Row(children: [
-                const CircleAvatar(radius: 26, backgroundColor: Color(0xFFEDE9FE),
-                    child: Icon(Icons.person, color: Color(0xFF7C4DFF))),
+                ValueListenableBuilder<Uint8List?>(
+                  valueListenable: TodoProfile.instance.avatar,
+                  builder: (_, bytes, __) => CircleAvatar(
+                    radius: 26,
+                    backgroundColor: const Color(0xFFEDE9FE),
+                    backgroundImage: bytes == null ? null : MemoryImage(bytes),
+                    child: bytes == null
+                        ? const Icon(Icons.person, color: Color(0xFF7C4DFF))
+                        : null,
+                  ),
+                ),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: const [
-                    Text('Hello!', style: TextStyle(color: Colors.grey)),
-                    Text('My Todo', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
-                  ]),
+                  child: ValueListenableBuilder<String>(
+                    valueListenable: TodoProfile.instance.name,
+                    builder: (_, name, __) => Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(name.isEmpty ? 'Hello!' : 'Hello, $name',
+                            style: const TextStyle(color: Colors.grey)),
+                        const Text('My Todo', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+                      ],
+                    ),
+                  ),
                 ),
                 const Icon(Icons.notifications_none_rounded, size: 28),
               ]),

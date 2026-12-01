@@ -6,6 +6,8 @@ import 'categories_controller.dart';
 import 'home_dashboard.dart';
 import 'tasks_controller.dart';
 import 'today_tasks_screen.dart';
+import 'todo_profile.dart';
+import 'todo_settings_screen.dart';
 
 /// The decoy "My Todo" app. A polished, working task manager; the hidden messenger is opened
 /// by entering the secret code into the Add-task Name field.
@@ -23,6 +25,7 @@ class _DecoyHomeState extends State<DecoyHome> {
     super.initState();
     TasksController.instance.ensureLoaded();
     CategoriesController.instance.ensureLoaded();
+    TodoProfile.instance.ensureLoaded();
   }
 
   void _go(int i) => setState(() => _index = i);
@@ -33,7 +36,7 @@ class _DecoyHomeState extends State<DecoyHome> {
       HomeDashboard(onViewTasks: () => _go(1)),
       const TodayTasksScreen(),
       const _Simple(title: 'Documents', icon: Icons.description_outlined),
-      const _Simple(title: 'Team', icon: Icons.groups_2_outlined),
+      const TodoSettingsScreen(),
     ];
 
     return Theme(
@@ -70,7 +73,7 @@ class _DecoyHomeState extends State<DecoyHome> {
                 _navIcon(Icons.calendar_month_rounded, 1),
                 const SizedBox(width: 40),
                 _navIcon(Icons.description_rounded, 2),
-                _navIcon(Icons.groups_2_rounded, 3),
+                _navIcon(Icons.settings_rounded, 3),
               ],
             ),
           ),

@@ -16,6 +16,12 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
 
+    <!-- Task reminders / alarms (flutter_local_notifications): fire on time, survive reboot. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <uses-permission android:name="android.permission.VIBRATE"/>
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM"/>
+
     <!-- Hidden gallery: read device media to import, and delete originals. Silent deletion
          (no per-file system dialog) requires MANAGE_EXTERNAL_STORAGE, granted once by the user
          in system settings. -->
@@ -59,6 +65,19 @@
             android:foregroundServiceType="microphone|camera"
             android:exported="false"
             tools:replace="android:foregroundServiceType"/>
+
+        <!-- flutter_local_notifications: scheduled reminder + reboot rescheduler. -->
+        <receiver android:exported="false"
+            android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver"/>
+        <receiver android:exported="false"
+            android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+                <action android:name="android.intent.action.QUICKBOOT_POWERON"/>
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON"/>
+            </intent-filter>
+        </receiver>
     </application>
 
     <!-- Lets url_launcher resolve a browser / app for links shared in chat (Android 11+ package

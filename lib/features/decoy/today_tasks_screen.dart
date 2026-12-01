@@ -205,6 +205,14 @@ class _TaskCard extends StatelessWidget {
               const Icon(Icons.schedule, size: 16, color: Color(0xFF7C4DFF)),
               const SizedBox(width: 6),
               Text(task.startTime ?? '--:--', style: const TextStyle(color: Colors.grey)),
+              if (task.reminder) ...[
+                const SizedBox(width: 8),
+                const Icon(Icons.alarm, size: 15, color: Color(0xFF7C4DFF)),
+              ],
+              if (task.recurrence != Recurrence.none || task.seriesId != null) ...[
+                const SizedBox(width: 6),
+                const Icon(Icons.repeat, size: 15, color: Color(0xFF7C4DFF)),
+              ],
               const Spacer(),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),

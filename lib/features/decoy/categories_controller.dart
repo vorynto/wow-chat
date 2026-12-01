@@ -48,6 +48,14 @@ class CategoriesController {
     return c;
   }
 
+  Future<void> update(Category c, {String? name, int? colorValue, String? iconKey}) async {
+    c.name = name ?? c.name;
+    c.colorValue = colorValue ?? c.colorValue;
+    c.iconKey = iconKey ?? c.iconKey;
+    categories.value = [...categories.value];
+    await _save();
+  }
+
   Future<void> remove(Category c) async {
     categories.value = categories.value.where((x) => x.id != c.id).toList();
     await _save();

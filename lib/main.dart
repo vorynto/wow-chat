@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 
 import 'core/config/app_config.dart';
+import 'core/notifications/reminder_service.dart';
 import 'core/storage/app_lock.dart';
 import 'core/supabase/supabase_service.dart';
 import 'app.dart';
@@ -20,6 +21,9 @@ Future<void> main() async {
   // Load the "lock when I leave the app" preference up front so the vault can enforce it the
   // moment it opens.
   await AppLockService.instance.load();
+
+  // Local task reminders/alarms for the to-do app (best-effort; failure never blocks startup).
+  await ReminderService.instance.init();
 
   if (AppConfig.isConfigured) {
     await SupabaseService.init();

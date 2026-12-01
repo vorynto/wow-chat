@@ -28,6 +28,8 @@ class _AddTaskScreenState extends State<AddTaskScreen> {
   TimeOfDay? _startTime;
   TimeOfDay? _endTime;
   TaskStatus _status = TaskStatus.todo;
+  bool _reminder = false;
+  Recurrence _recurrence = Recurrence.none;
   bool _busy = false;
 
   bool get _editing => widget.edit != null;
@@ -44,6 +46,8 @@ class _AddTaskScreenState extends State<AddTaskScreen> {
       _startTime = _parseTime(e.startTime);
       _endTime = _parseTime(e.endTime);
       _status = e.status;
+      _reminder = e.reminder;
+      _recurrence = e.recurrence;
     }
     CategoriesController.instance.ensureLoaded().then((_) {
       if (!mounted) return;
@@ -136,7 +140,9 @@ class _AddTaskScreenState extends State<AddTaskScreen> {
       e.endDate = _end;
       e.startTime = _fmtTime(_startTime);
       e.endTime = _fmtTime(_endTime);
-      await TasksController.instance.update();
+      e.reminder = _reminder;
+      e.recurrence = _recurrence;
+      await TasksController.instance.update(e);
       if (mounted) Navigator.of(context).pop();
       return;
     }
@@ -178,6 +184,8 @@ class _AddTaskScreenState extends State<AddTaskScreen> {
       endDate: _end,
       startTime: _fmtTime(_startTime),
       endTime: _fmtTime(_endTime),
+      reminder: _reminder,
+      recurrence: _recurrence,
     ));
     if (mounted) Navigator.of(context).pop();
   }
@@ -278,6 +286,46 @@ class _AddTaskScreenState extends State<AddTaskScreen> {
               onChanged: (s) => setState(() => _status = s ?? _status),
             ),
           ])),
+          const SizedBox(height: 12),
+          _card(child: Row(children: [
+            const Icon(Icons.alarm, size: 22, color: Color(0xFF7C4DFF)),
+            const SizedBox(width: 10),
+            const Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('Reminder', style: TextStyle(fontWeight: FontWeight.w600)),
+                Text('Alarm at the start date & time', style: TextStyle(fontSize: 11, color: Colors.grey)),
+              ]),
+            ),
+            Switch(value: _reminder, onChanged: (v) => setState(() => _reminder = v)),
+          ])),
+          const SizedBox(height: 12),
+          _card(child: Row(children: [
+            const Icon(Icons.repeat, size: 22, color: Color(0xFF7C4DFF)),
+            const SizedBox(width: 10),
+            const Text('Repeat'),
+            const Spacer(),
+            DropdownButton<Recurrence>(
+              value: _recurrence,
+              underline: const SizedBox.shrink(),
+              items: [
+                for (final r in Recurrence.values)
+                  DropdownMenuItem(value: r, child: Text(r.label)),
+              ],
+              onChanged: (r) => setState(() => _recurrence = r ?? _recurrence),
+            ),
+          ])),
+          if (_editing && _recurrence != Recurrence.none)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  onPressed: () => setState(() => _recurrence = Recurrence.none),
+                  icon: const Icon(Icons.stop_circle_outlined, size: 18),
+                  label: const Text('Stop repeating'),
+                ),
+              ),
+            ),
           const SizedBox(height: 28),
           FilledButton(
             onPressed: _busy ? null : _save,
