@@ -25,6 +25,7 @@ dependencies:
 
   # Calls
   flutter_webrtc: ^0.12.1
+  flutter_foreground_task: ^11.0.0   # keep a call alive in the background + ongoing notification
 
   # Media & document sharing
   file_picker: ^8.1.2

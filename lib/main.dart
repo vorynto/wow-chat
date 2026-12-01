@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 
 import 'core/config/app_config.dart';
 import 'core/storage/app_lock.dart';
@@ -8,6 +9,9 @@ import 'app.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // Communication channel for the call foreground service's "End" button.
+  FlutterForegroundTask.initCommunicationPort();
 
   // NOTE: screenshot protection (FLAG_SECURE) is applied only once the hidden chat is open
   // (see VaultShell), not on the To-Do decoy — a to-do app that blocks screenshots would be

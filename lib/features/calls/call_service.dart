@@ -6,8 +6,11 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 import '../../core/config/app_config.dart';
 import '../../core/config/device_id.dart';
 import '../../core/crypto/crypto_engine.dart';
+import 'package:flutter_foreground_task/flutter_foreground_task.dart';
+
 import '../../core/storage/app_lock.dart';
 import '../../core/supabase/supabase_service.dart';
+import 'call_foreground.dart';
 import 'call_log.dart';
 
 enum CallState { idle, calling, ringing, connected, ended }
@@ -58,6 +61,12 @@ class CallService {
     await localRenderer.initialize();
     await remoteRenderer.initialize();
     _listenForSignals();
+    // "End" tapped on the ongoing call notification -> hang up.
+    FlutterForegroundTask.addTaskDataCallback(_onForegroundData);
+  }
+
+  void _onForegroundData(Object data) {
+    if (data == 'end_call') hangup();
   }
 
   Map<String, dynamic> get _config => {
@@ -121,6 +130,11 @@ class CallService {
     for (final track in _localStream!.getTracks()) {
       await _pc!.addTrack(track, _localStream!);
     }
+
+    // Start the foreground service AFTER mic/camera are acquired — Android 14 only allows a
+    // microphone/camera foreground service once those permissions are granted and in use. This
+    // keeps the call (and its mic/camera) alive when the app is backgrounded or the phone locks.
+    await CallForeground.start(video: _video);
 
     _pc!.onIceCandidate = (c) {
       if (c.candidate == null) return;
@@ -280,6 +294,7 @@ class CallService {
       } catch (_) {}
     }
     AppLockService.instance.callActive = false;
+    await CallForeground.stop();
     await _writeCallLog();
     await _localStream?.dispose();
     await _pc?.close();
@@ -323,6 +338,8 @@ class CallService {
   }
 
   Future<void> dispose() async {
+    FlutterForegroundTask.removeTaskDataCallback(_onForegroundData);
+    await CallForeground.stop();
     await _signalSub?.cancel();
     await _localStream?.dispose();
     await _pc?.close();

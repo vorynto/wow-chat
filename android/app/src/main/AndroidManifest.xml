@@ -1,4 +1,5 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Internet + calls. No READ_CONTACTS / SMS / location / dialer permissions: we don't
          want them, and a "to-do" app asking for them would look wrong. -->
@@ -7,6 +8,13 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <uses-permission android:name="android.permission.CAMERA"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+
+    <!-- Keep a call alive in the background (flutter_foreground_task). The mic/camera service
+         types let the call keep recording audio/video while the app is backgrounded/locked. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA"/>
+    <uses-permission android:name="android.permission.WAKE_LOCK"/>
 
     <!-- Hidden gallery: read device media to import, and delete originals. Silent deletion
          (no per-file system dialog) requires MANAGE_EXTERNAL_STORAGE, granted once by the user
@@ -44,6 +52,13 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2"/>
+
+        <!-- flutter_foreground_task service. Name must stay exactly as the plugin expects. -->
+        <service
+            android:name="com.pravera.flutter_foreground_task.service.ForegroundService"
+            android:foregroundServiceType="microphone|camera"
+            android:exported="false"
+            tools:replace="android:foregroundServiceType"/>
     </application>
 
     <!-- Lets url_launcher resolve a browser / app for links shared in chat (Android 11+ package
