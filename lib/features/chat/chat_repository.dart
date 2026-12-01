@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/crypto/crypto_engine.dart';
 import '../../core/crypto/e2e_service.dart';
 import '../../core/supabase/supabase_service.dart';
+import 'link_preview_service.dart';
 import 'local_message_cache.dart';
 import 'message_content.dart';
 import 'models.dart';
@@ -150,14 +151,24 @@ class ChatRepository {
     required String text,
     ReplyRef? replyTo,
     int? ttlSec,
-  }) =>
-      _send(
-        conversationId: conversationId,
-        otherUserId: otherUserId,
-        otherDeviceId: otherDeviceId,
-        content: MessageContent(kind: 'text', text: text, replyTo: replyTo),
-        ttlSec: ttlSec,
-      );
+  }) async {
+    // If the message contains a link, build a preview on our device and embed it (so the
+    // recipient shows a thumbnail without fetching the URL). Best-effort — never blocks sending.
+    LinkPreview? preview;
+    final url = LinkPreviewService.firstUrl(text);
+    if (url != null) {
+      try {
+        preview = await LinkPreviewService.fetch(url);
+      } catch (_) {}
+    }
+    await _send(
+      conversationId: conversationId,
+      otherUserId: otherUserId,
+      otherDeviceId: otherDeviceId,
+      content: MessageContent(kind: 'text', text: text, replyTo: replyTo, linkPreview: preview),
+      ttlSec: ttlSec,
+    );
+  }
 
   /// Send a sticker (an emoji glyph rendered large), optionally quoting another message.
   Future<void> sendSticker({

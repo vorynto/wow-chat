@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
@@ -5,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:open_filex/open_filex.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:emoji_picker_flutter/emoji_picker_flutter.dart';
 
@@ -89,9 +91,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       } else if ((c.text ?? '').isNotEmpty) {
         final matches = _urlReg.allMatches(c.text!).toList();
         if (matches.isNotEmpty) {
+          final lp = c.linkPreview;
           () async {
             for (final mt in matches) {
-              await gallery.addLink(mt.group(0)!, sourceId: 'link_${m.id}_${mt.start}');
+              final u = mt.group(0)!;
+              // Attach the preview thumbnail/title when this URL is the one we have a preview for.
+              final hasPreview = lp != null && (lp.url == u || lp.url.contains(u) || u.contains(Uri.tryParse(lp.url)?.host ?? '###'));
+              final thumb = hasPreview && (lp.thumbB64?.isNotEmpty ?? false)
+                  ? base64.decode(lp.thumbB64!)
+                  : null;
+              await gallery.addLink(u,
+                  sourceId: 'link_${m.id}_${mt.start}',
+                  title: hasPreview ? lp.title : null,
+                  thumb: thumb);
             }
           }();
         }
@@ -595,11 +607,64 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       ]);
     } else {
       final t = m.text ?? (mine ? '[sent]' : '…');
-      main = LinkText(t);
+      final lp = c?.linkPreview;
+      main = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+        if (lp != null) _linkPreviewCard(lp),
+        LinkText(t),
+      ]);
     }
 
     if (reply == null) return main;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [_replyQuote(reply, me), main]);
+  }
+
+  Widget _linkPreviewCard(LinkPreview lp) {
+    final thumb = lp.thumbB64 == null || lp.thumbB64!.isEmpty ? null : base64.decode(lp.thumbB64!);
+    final host = Uri.tryParse(lp.url)?.host ?? '';
+    return GestureDetector(
+      onTap: () => _openLink(lp.url),
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 6),
+        constraints: const BoxConstraints(maxWidth: 260),
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.25),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          if (thumb != null)
+            ClipRRect(
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(10)),
+              child: Image.memory(thumb, height: 130, width: 260, fit: BoxFit.cover, gaplessPlayback: true),
+            ),
+          Padding(
+            padding: const EdgeInsets.all(8),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+              if ((lp.title ?? '').isNotEmpty)
+                Text(lp.title!, maxLines: 2, overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+              if ((lp.description ?? '').isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Text(lp.description!, maxLines: 2, overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 11, color: Colors.white70)),
+                ),
+              if (host.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(host, style: const TextStyle(fontSize: 10, color: Colors.tealAccent)),
+                ),
+            ]),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  Future<void> _openLink(String url) async {
+    final uri = Uri.tryParse(url.startsWith(RegExp(r'https?://')) ? url : 'https://$url');
+    if (uri == null) return;
+    AppLockService.instance.suppressNextLeave();
+    try { await launchUrl(uri, mode: LaunchMode.externalApplication); } catch (_) {}
   }
 
   @override
@@ -687,7 +752,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                         final m = item as ChatMessage;
                     final mine = m.senderId == me;
                     final bubbleless = stickerIsBubbleless && (m.content?.isSticker ?? false);
-                    return Align(
+                    return Dismissible(
+                      key: ValueKey('sw_${m.id}'),
+                      direction: DismissDirection.startToEnd,
+                      dismissThresholds: const {DismissDirection.startToEnd: 0.28},
+                      confirmDismiss: (_) async {
+                        _setReply(m); // swipe-right to reply (WhatsApp), then snap back
+                        return false;
+                      },
+                      background: const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 20),
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: Icon(Icons.reply, color: Colors.tealAccent),
+                        ),
+                      ),
+                      child: Align(
                       alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
                       child: GestureDetector(
                         onLongPress: () => _onMessageLongPress(m, mine),
@@ -722,7 +802,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                           ),
                         ),
                       ),
-                        );
+                      ),
+                    );
                       },
                     );
                   },

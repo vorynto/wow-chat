@@ -256,9 +256,25 @@ class _LinkList extends StatelessWidget {
           separatorBuilder: (_, __) => const Divider(height: 1),
           itemBuilder: (_, i) {
             final item = items[i];
+            final hasThumb = item.path.isNotEmpty && item.keymat.isNotEmpty;
             return ListTile(
-              leading: const CircleAvatar(child: Icon(Icons.link)),
-              title: Text(item.url ?? item.name, maxLines: 2, overflow: TextOverflow.ellipsis),
+              leading: hasThumb
+                  ? ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: SizedBox(
+                        width: 48, height: 48,
+                        child: FutureBuilder<Uint8List>(
+                          future: repo.bytes(item),
+                          builder: (_, s) => s.hasData
+                              ? Image.memory(s.data!, fit: BoxFit.cover, gaplessPlayback: true)
+                              : Container(color: Colors.grey.shade800),
+                        ),
+                      ),
+                    )
+                  : const CircleAvatar(child: Icon(Icons.link)),
+              title: Text(item.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+              subtitle: Text(item.url ?? '', maxLines: 1, overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 11, color: Colors.grey)),
               onTap: () => _open(item.url ?? item.name),
               onLongPress: () async {
                 if (await _confirmDelete(context, item)) { await repo.delete(item); onChanged(); }

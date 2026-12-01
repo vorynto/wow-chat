@@ -111,8 +111,9 @@ class GalleryRepository {
     return 'document';
   }
 
-  /// Save a shared link into the vault (deduped by URL).
-  Future<void> addLink(String url, {String? sourceId}) async {
+  /// Save a shared link into the vault (deduped by URL). An optional [thumb] (preview image
+  /// bytes) is encrypted and stored just like media, and [title] becomes the display name.
+  Future<void> addLink(String url, {String? sourceId, String? title, Uint8List? thumb}) async {
     final clean = url.trim();
     if (clean.isEmpty) return;
     final db = await EncryptedDb.instance();
@@ -120,13 +121,26 @@ class GalleryRepository {
         where: "type = 'link' AND url = ?", whereArgs: [clean], limit: 1);
     if (dup.isNotEmpty) return;
     final id = sourceId ?? 'link_${DateTime.now().microsecondsSinceEpoch}';
+
+    var path = '';
+    var keymat = '';
+    var size = 0;
+    if (thumb != null && thumb.isNotEmpty) {
+      final (cipher, k) = await E2EService.encryptMedia(thumb);
+      final dir = await _dir();
+      path = '${dir.path}/$id.enc';
+      await File(path).writeAsBytes(cipher, flush: true);
+      keymat = k;
+      size = thumb.length;
+    }
+
     await db.insert('gallery_items', {
       'id': id,
-      'path': '',
-      'name': clean,
+      'path': path,
+      'name': (title == null || title.isEmpty) ? clean : title,
       'type': 'link',
-      'keymat': '',
-      'size': 0,
+      'keymat': keymat,
+      'size': size,
       'created_at': DateTime.now().toIso8601String(),
       'url': clean,
     }, conflictAlgorithm: ConflictAlgorithm.ignore);
