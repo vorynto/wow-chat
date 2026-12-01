@@ -12,9 +12,11 @@ import 'vault_shell.dart';
 /// Add-task form (styled like the reference "Add Project"). The Name field doubles as the
 /// hidden entry: typing the secret code opens the vault; the panic code wipes everything.
 class AddTaskScreen extends StatefulWidget {
-  const AddTaskScreen({super.key, this.edit});
+  const AddTaskScreen({super.key, this.edit, this.initialTitle});
   /// When set, the form edits this existing task instead of creating a new one.
   final TaskItem? edit;
+  /// Prefill the task name (e.g. from the quick "New task" popup).
+  final String? initialTitle;
   @override
   State<AddTaskScreen> createState() => _AddTaskScreenState();
 }
@@ -38,6 +40,9 @@ class _AddTaskScreenState extends State<AddTaskScreen> {
   void initState() {
     super.initState();
     final e = widget.edit;
+    if (e == null && (widget.initialTitle ?? '').isNotEmpty) {
+      _name.text = widget.initialTitle!;
+    }
     if (e != null) {
       _name.text = e.title;
       _desc.text = e.description;
