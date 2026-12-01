@@ -1,6 +1,5 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
-import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
@@ -20,15 +19,6 @@ class ReminderService {
     if (_ready) return;
     try {
       tzdata.initializeTimeZones();
-      // Resolve the device's IANA zone so a reminder fires at the right wall-clock time.
-      // flutter_timezone's return type differs across versions, so read it defensively.
-      try {
-        final dynamic info = await FlutterTimezone.getLocalTimezone();
-        final String name = info is String ? info as String : (info.identifier as String);
-        tz.setLocalLocation(tz.getLocation(name));
-      } catch (_) {
-        // Fall back to UTC-ish default; scheduling still works, just less precise.
-      }
 
       const android = AndroidInitializationSettings('@mipmap/ic_launcher');
       await _plugin.initialize(const InitializationSettings(android: android));
@@ -79,11 +69,14 @@ class ReminderService {
     await cancel(taskId);
     if (!when.isAfter(DateTime.now())) return;
     try {
+      // Schedule at the absolute instant of [when] using the device's current UTC offset — no
+      // IANA timezone lookup needed. when.toUtc() applies the device offset; firing at that
+      // UTC instant lands on the intended local wall-clock time.
       await _plugin.zonedSchedule(
         idFor(taskId),
         title,
         body,
-        tz.TZDateTime.from(when, tz.local),
+        tz.TZDateTime.from(when.toUtc(), tz.UTC),
         NotificationDetails(android: _details),
         androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
       );

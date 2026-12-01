@@ -54,7 +54,6 @@ dependencies:
   # Task reminders / alarms (local scheduled notifications with sound)
   flutter_local_notifications: ^18.0.1
   timezone: ^0.9.4
-  flutter_timezone: ^3.0.1
 
   # Native stealth bridge (secret dial code / decoy) uses a platform channel — see android/.
 
