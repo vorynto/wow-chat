@@ -79,6 +79,8 @@ class ReminderService {
         tz.TZDateTime.from(when.toUtc(), tz.UTC),
         NotificationDetails(android: _details),
         androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+        uiLocalNotificationDateInterpretation:
+            UILocalNotificationDateInterpretation.absoluteTime,
       );
     } catch (e) {
       if (kDebugMode) debugPrint('ReminderService schedule failed: $e');
