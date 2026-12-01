@@ -47,6 +47,14 @@ jobs:
                           }
                       }
                   }
+                  // Some plugins' Android lint crashes under the current toolchain
+                  // (e.g. image_picker_android lintVital). Lint isn't needed to build the
+                  // APK, so disable all lint tasks across every module.
+                  p.tasks.configureEach { t ->
+                      if (t.name.toLowerCase().contains('lint')) {
+                          t.enabled = false
+                      }
+                  }
               }
           }
           EOF
