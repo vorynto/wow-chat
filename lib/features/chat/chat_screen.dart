@@ -285,9 +285,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         ));
   }
 
+  /// Release the auto-lock hold a moment after an external picker returns, so a trailing
+  /// `paused` during the return transition can't still lock us back to the decoy.
+  void _releaseHoldSoon() {
+    Future.delayed(const Duration(milliseconds: 700), AppLockService.instance.endExternal);
+  }
+
   Future<void> _attach({FileType type = FileType.any}) async {
-    AppLockService.instance.suppressNextLeave();
-    final res = await FilePicker.platform.pickFiles(type: type, withData: true);
+    AppLockService.instance.beginExternal();
+    FilePickerResult? res;
+    try {
+      res = await FilePicker.platform.pickFiles(type: type, withData: true);
+    } finally {
+      _releaseHoldSoon();
+    }
     if (res == null || res.files.isEmpty || res.files.first.bytes == null) return;
     final f = res.files.first;
     final repo = ref.read(chatRepositoryProvider);
@@ -304,27 +315,32 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   Future<void> _captureCamera() async {
-    AppLockService.instance.suppressNextLeave();
+    AppLockService.instance.beginExternal();
+    XFile? shot;
     try {
-      final shot = await ImagePicker().pickImage(source: ImageSource.camera, imageQuality: 85);
-      if (shot == null) return;
-      final bytes = await shot.readAsBytes();
-      final repo = ref.read(chatRepositoryProvider);
-      await _run((reply, ttl) => repo.sendMedia(
-            conversationId: widget.conversationId,
-            otherUserId: widget.otherUserId,
-            otherDeviceId: widget.otherDeviceId,
-            fileName: shot.name.isEmpty ? 'photo.jpg' : shot.name,
-            mimeType: 'image/jpeg',
-            bytes: bytes,
-            replyTo: reply,
-            ttlSec: ttl,
-          ));
+      shot = await ImagePicker().pickImage(source: ImageSource.camera, imageQuality: 85);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Camera failed: $e')));
       }
+    } finally {
+      _releaseHoldSoon();
     }
+    if (shot == null) return;
+    final file = shot;
+    final bytes = await file.readAsBytes();
+    final name = file.name.isEmpty ? 'photo.jpg' : file.name;
+    final repo = ref.read(chatRepositoryProvider);
+    await _run((reply, ttl) => repo.sendMedia(
+          conversationId: widget.conversationId,
+          otherUserId: widget.otherUserId,
+          otherDeviceId: widget.otherDeviceId,
+          fileName: name,
+          mimeType: 'image/jpeg',
+          bytes: bytes,
+          replyTo: reply,
+          ttlSec: ttl,
+        ));
   }
 
   Future<void> _sendGif() async {
@@ -750,25 +766,30 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                             onPressed: () => setState(() => _showEmoji = !_showEmoji),
                           ),
                           Expanded(
-                            child: TextField(
-                              controller: _input,
-                              minLines: 1,
-                              maxLines: 5,
-                              onTap: () => setState(() => _showEmoji = false),
-                              decoration: const InputDecoration(
-                                hintText: 'Message',
-                                border: InputBorder.none,
-                                isCollapsed: true,
+                            child: ConstrainedBox(
+                              // Grow upward as text is typed (WhatsApp/Claude-style), up to a
+                              // comfortable cap, then scroll inside.
+                              constraints: const BoxConstraints(minHeight: 24, maxHeight: 140),
+                              child: TextField(
+                                controller: _input,
+                                minLines: 1,
+                                maxLines: 8,
+                                keyboardType: TextInputType.multiline,
+                                textInputAction: TextInputAction.newline,
+                                onTap: () => setState(() => _showEmoji = false),
+                                style: const TextStyle(fontSize: 16),
+                                decoration: const InputDecoration(
+                                  hintText: 'Message',
+                                  border: InputBorder.none,
+                                  isDense: true,
+                                  contentPadding: EdgeInsets.symmetric(vertical: 10),
+                                ),
                               ),
                             ),
                           ),
                           IconButton(
                             icon: Icon(Icons.attach_file, color: Colors.grey.shade400),
                             onPressed: _sending ? null : _openAttachSheet,
-                          ),
-                          IconButton(
-                            icon: Icon(Icons.camera_alt_outlined, color: Colors.grey.shade400),
-                            onPressed: _sending ? null : _captureCamera,
                           ),
                           const SizedBox(width: 4),
                         ],

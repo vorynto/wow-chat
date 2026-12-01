@@ -31,12 +31,15 @@ class _VaultShellState extends State<VaultShell> with WidgetsBindingObserver {
     // `paused`/`hidden` mean the vault left the foreground (app switcher, home, screen lock).
     // We deliberately skip `inactive`, which also fires for transient overlays like permission
     // dialogs and the keyboard. Screenshot protection already hides the recents thumbnail.
+    final lock = AppLockService.instance;
     final leaving = state == AppLifecycleState.paused || state == AppLifecycleState.hidden;
     if (!leaving) return;
-    final lock = AppLockService.instance;
     // Don't lock out from under an active call (e.g. the screen turning off mid-call).
     if (lock.callActive) return;
-    // An in-app flow (image picker, open file) can background us on purpose — don't lock then.
+    // An in-app flow that leaves for a whole external activity (camera/picker) holds the lock
+    // across every lifecycle event until it returns.
+    if (lock.externalHeld) return;
+    // A one-shot in-app flow (open file, open link) suppresses the next single leave.
     if (lock.consumeSuppress()) return;
     if (!_locked && lock.lockOnExit.value && mounted) {
       _locked = true;

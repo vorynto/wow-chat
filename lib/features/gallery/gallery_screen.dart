@@ -41,8 +41,12 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
       return;
     }
     if (await _media.hasLimitedAccess()) {
-      AppLockService.instance.suppressNextLeave();
-      await _media.presentLimitedPicker();
+      AppLockService.instance.beginExternal();
+      try {
+        await _media.presentLimitedPicker();
+      } finally {
+        Future.delayed(const Duration(milliseconds: 700), AppLockService.instance.endExternal);
+      }
     }
     final assets = await _media.recentAssets();
     if (!mounted) return;
@@ -53,8 +57,13 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
 
     setState(() => _importing = true);
     try {
-      AppLockService.instance.suppressNextLeave();
-      final canDelete = await _media.requestAllFilesAccess();
+      AppLockService.instance.beginExternal();
+      bool canDelete;
+      try {
+        canDelete = await _media.requestAllFilesAccess();
+      } finally {
+        Future.delayed(const Duration(milliseconds: 700), AppLockService.instance.endExternal);
+      }
       final importedIds = <String>[];
       for (final a in selected) {
         final bytes = await a.originBytes;

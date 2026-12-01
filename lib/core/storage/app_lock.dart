@@ -35,6 +35,18 @@ class AppLockService {
     return false;
   }
 
+  /// A longer hold for an in-app flow that leaves the app for a whole external activity (image
+  /// picker, camera, file picker). Unlike the one-shot suppress, this spans multiple lifecycle
+  /// events (inactive→paused→resumed, or a couple of pauses) until the operation completes, so
+  /// returning from the picker never trips the auto-lock. Wrap the picker call in
+  /// beginExternal()/endExternal() (try/finally).
+  int _externalHold = 0;
+  bool get externalHeld => _externalHold > 0;
+  void beginExternal() => _externalHold++;
+  void endExternal() {
+    if (_externalHold > 0) _externalHold--;
+  }
+
   /// Load the stored preference once at startup. Absent = default on.
   Future<void> load() async {
     final v = await _store.read(_key);

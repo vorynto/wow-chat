@@ -119,11 +119,13 @@ Future<void> showUserAvatar(
 /// Let the user pick an image and store it as their profile picture. Returns true on success,
 /// false if they cancelled, and throws on a real failure.
 Future<bool> pickAndSetAvatar(WidgetRef ref) async {
-  AppLockService.instance.suppressNextLeave();
-  final res = await FilePicker.platform.pickFiles(
-    type: FileType.image,
-    withData: true,
-  );
+  AppLockService.instance.beginExternal();
+  FilePickerResult? res;
+  try {
+    res = await FilePicker.platform.pickFiles(type: FileType.image, withData: true);
+  } finally {
+    Future.delayed(const Duration(milliseconds: 700), AppLockService.instance.endExternal);
+  }
   if (res == null || res.files.isEmpty) return false;
   final bytes = res.files.first.bytes;
   if (bytes == null) return false;
