@@ -21,7 +21,7 @@ class EncryptedDb {
     _db = await openDatabase(
       path,
       password: key,
-      version: 3,
+      version: 4,
       onCreate: (db, _) async {
         await db.execute('CREATE TABLE sessions(address TEXT PRIMARY KEY, record BLOB)');
         await db.execute('CREATE TABLE prekeys(id INTEGER PRIMARY KEY, record BLOB)');
@@ -44,6 +44,12 @@ class EncryptedDb {
         if (oldV < 3) {
           await _createGallery(db);
         }
+        if (oldV < 4) {
+          // Vault now also holds documents and links. Links store their URL in `url`.
+          try {
+            await db.execute('ALTER TABLE gallery_items ADD COLUMN url TEXT');
+          } catch (_) {}
+        }
       },
     );
     return _db!;
@@ -56,7 +62,7 @@ class EncryptedDb {
     await db.execute(
       'CREATE TABLE gallery_items('
       'id TEXT PRIMARY KEY, path TEXT, name TEXT, type TEXT, keymat TEXT, '
-      'size INTEGER, created_at TEXT)',
+      'size INTEGER, created_at TEXT, url TEXT)',
     );
   }
 

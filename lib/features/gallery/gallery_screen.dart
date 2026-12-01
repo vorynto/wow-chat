@@ -2,7 +2,9 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:open_filex/open_filex.dart';
 import 'package:photo_manager/photo_manager.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 
 import '../../core/providers.dart';
@@ -11,7 +13,9 @@ import 'device_media_picker.dart';
 import 'device_media_service.dart';
 import 'gallery_repository.dart';
 
-/// The hidden gallery: a grid of encrypted photos/videos stored only inside the vault.
+/// The private Vault: encrypted photos, videos, documents and links, stored only on-device.
+/// Media shared in chats is mirrored here automatically (never written to the phone gallery),
+/// and the user can also hide items from their phone gallery by importing them.
 class GalleryScreen extends ConsumerStatefulWidget {
   const GalleryScreen({super.key});
   @override
@@ -19,24 +23,13 @@ class GalleryScreen extends ConsumerStatefulWidget {
 }
 
 class _GalleryScreenState extends ConsumerState<GalleryScreen> {
-  List<GalleryItem> _items = [];
-  bool _loading = true;
+  int _reload = 0;
   bool _importing = false;
 
   GalleryRepository get _repo => ref.read(galleryRepositoryProvider);
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    final items = await _repo.list();
-    if (mounted) setState(() { _items = items; _loading = false; });
-  }
-
   final _media = DeviceMediaService();
+
+  void _refresh() => setState(() => _reload++);
 
   Future<void> _import() async {
     if (!await _media.ensureReadPermission()) {
@@ -47,8 +40,6 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
       }
       return;
     }
-    // If the OS granted only partial access, let the user add/grant more so the full library
-    // shows up instead of just a few photos.
     if (await _media.hasLimitedAccess()) {
       AppLockService.instance.suppressNextLeave();
       await _media.presentLimitedPicker();
@@ -62,10 +53,8 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
 
     setState(() => _importing = true);
     try {
-      // One-time "All files access" so originals can be deleted with no per-photo dialog.
       AppLockService.instance.suppressNextLeave();
       final canDelete = await _media.requestAllFilesAccess();
-
       final importedIds = <String>[];
       for (final a in selected) {
         final bytes = await a.originBytes;
@@ -78,22 +67,12 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
         );
         importedIds.add(a.id);
       }
-
-      // Delete the originals from the device gallery.
-      if (canDelete) {
-        await _media.deleteOriginals(importedIds); // silent, no confirmation
-      }
-
-      await _load();
+      if (canDelete) await _media.deleteOriginals(importedIds);
+      _refresh();
       if (mounted && !canDelete) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Imported. Originals were kept — enable "All files access" in settings to '
-              'delete them automatically.',
-            ),
-          ),
-        );
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Imported. Enable "All files access" in settings to auto-delete originals.'),
+        ));
       }
     } catch (e) {
       if (mounted) {
@@ -104,54 +83,181 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
     }
   }
 
-  Future<void> _confirmDelete(GalleryItem item) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Delete from vault?'),
-        content: Text('“${item.name}” will be permanently removed from the hidden gallery.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Delete')),
-        ],
+  @override
+  Widget build(BuildContext context) {
+    return DefaultTabController(
+      length: 4,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('Vault'),
+          bottom: const TabBar(
+            isScrollable: true,
+            tabs: [
+              Tab(text: 'Images'),
+              Tab(text: 'Videos'),
+              Tab(text: 'Documents'),
+              Tab(text: 'Links'),
+            ],
+          ),
+        ),
+        body: TabBarView(
+          children: [
+            _MediaGrid(key: ValueKey('img$_reload'), repo: _repo, type: 'image', onChanged: _refresh),
+            _MediaGrid(key: ValueKey('vid$_reload'), repo: _repo, type: 'video', onChanged: _refresh),
+            _DocList(key: ValueKey('doc$_reload'), repo: _repo, onChanged: _refresh),
+            _LinkList(key: ValueKey('lnk$_reload'), repo: _repo, onChanged: _refresh),
+          ],
+        ),
+        floatingActionButton: FloatingActionButton(
+          onPressed: _importing ? null : _import,
+          child: _importing
+              ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2))
+              : const Icon(Icons.add_photo_alternate),
+        ),
       ),
     );
-    if (ok == true) {
-      await _repo.delete(item);
-      await _load();
+  }
+}
+
+Future<bool> _confirmDelete(BuildContext context, GalleryItem item) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Delete from vault?'),
+      content: Text('“${item.name}” will be permanently removed from the vault.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Delete')),
+      ],
+    ),
+  );
+  return ok == true;
+}
+
+class _MediaGrid extends StatelessWidget {
+  const _MediaGrid({super.key, required this.repo, required this.type, required this.onChanged});
+  final GalleryRepository repo;
+  final String type;
+  final VoidCallback onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<List<GalleryItem>>(
+      future: repo.list(type: type),
+      builder: (_, snap) {
+        if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+        final items = snap.data!;
+        if (items.isEmpty) {
+          return Center(child: Text('No ${type}s yet.', style: const TextStyle(color: Colors.grey)));
+        }
+        return GridView.builder(
+          padding: const EdgeInsets.all(4),
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 3, mainAxisSpacing: 4, crossAxisSpacing: 4),
+          itemCount: items.length,
+          itemBuilder: (_, i) {
+            final item = items[i];
+            return GestureDetector(
+              onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => _Viewer(item: item, repo: repo))),
+              onLongPress: () async {
+                if (await _confirmDelete(context, item)) { await repo.delete(item); onChanged(); }
+              },
+              child: _Thumb(item: item, repo: repo),
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
+class _DocList extends StatelessWidget {
+  const _DocList({super.key, required this.repo, required this.onChanged});
+  final GalleryRepository repo;
+  final VoidCallback onChanged;
+
+  Future<void> _open(BuildContext context, GalleryItem item) async {
+    try {
+      final path = await repo.decryptToTemp(item);
+      AppLockService.instance.suppressNextLeave();
+      await OpenFilex.open(path);
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Open failed: $e')));
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Gallery')),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _items.isEmpty
-              ? const Center(child: Text('No hidden media yet. Tap + to import.'))
-              : GridView.builder(
-                  padding: const EdgeInsets.all(4),
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 3, mainAxisSpacing: 4, crossAxisSpacing: 4),
-                  itemCount: _items.length,
-                  itemBuilder: (_, i) {
-                    final item = _items[i];
-                    return GestureDetector(
-                      onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                        builder: (_) => _Viewer(item: item, repo: _repo),
-                      )),
-                      onLongPress: () => _confirmDelete(item),
-                      child: _Thumb(item: item, repo: _repo),
-                    );
-                  },
-                ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _importing ? null : _import,
-        child: _importing
-            ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2))
-            : const Icon(Icons.add_photo_alternate),
-      ),
+    return FutureBuilder<List<GalleryItem>>(
+      future: repo.list(type: 'document'),
+      builder: (_, snap) {
+        if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+        final items = snap.data!;
+        if (items.isEmpty) {
+          return const Center(child: Text('No documents yet.', style: TextStyle(color: Colors.grey)));
+        }
+        return ListView.separated(
+          itemCount: items.length,
+          separatorBuilder: (_, __) => const Divider(height: 1),
+          itemBuilder: (_, i) {
+            final item = items[i];
+            return ListTile(
+              leading: const CircleAvatar(child: Icon(Icons.description_outlined)),
+              title: Text(item.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+              subtitle: Text('${(item.size / 1024).toStringAsFixed(0)} KB'),
+              onTap: () => _open(context, item),
+              onLongPress: () async {
+                if (await _confirmDelete(context, item)) { await repo.delete(item); onChanged(); }
+              },
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
+class _LinkList extends StatelessWidget {
+  const _LinkList({super.key, required this.repo, required this.onChanged});
+  final GalleryRepository repo;
+  final VoidCallback onChanged;
+
+  Future<void> _open(String url) async {
+    final uri = Uri.tryParse(url.startsWith(RegExp(r'https?://')) ? url : 'https://$url');
+    if (uri == null) return;
+    AppLockService.instance.suppressNextLeave();
+    try { await launchUrl(uri, mode: LaunchMode.externalApplication); } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<List<GalleryItem>>(
+      future: repo.list(type: 'link'),
+      builder: (_, snap) {
+        if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+        final items = snap.data!;
+        if (items.isEmpty) {
+          return const Center(child: Text('No links yet.', style: TextStyle(color: Colors.grey)));
+        }
+        return ListView.separated(
+          itemCount: items.length,
+          separatorBuilder: (_, __) => const Divider(height: 1),
+          itemBuilder: (_, i) {
+            final item = items[i];
+            return ListTile(
+              leading: const CircleAvatar(child: Icon(Icons.link)),
+              title: Text(item.url ?? item.name, maxLines: 2, overflow: TextOverflow.ellipsis),
+              onTap: () => _open(item.url ?? item.name),
+              onLongPress: () async {
+                if (await _confirmDelete(context, item)) { await repo.delete(item); onChanged(); }
+              },
+            );
+          },
+        );
+      },
     );
   }
 }
@@ -174,8 +280,7 @@ class _Thumb extends StatelessWidget {
       future: repo.bytes(item),
       builder: (_, snap) {
         if (!snap.hasData) return Container(color: Colors.grey.shade900);
-        return Image.memory(snap.data!, fit: BoxFit.cover, cacheWidth: 300,
-            gaplessPlayback: true);
+        return Image.memory(snap.data!, fit: BoxFit.cover, cacheWidth: 300, gaplessPlayback: true);
       },
     );
   }
@@ -212,11 +317,8 @@ class _ViewerState extends State<_Viewer> {
   @override
   void dispose() {
     _video?.dispose();
-    // Remove the decrypted temp file so plaintext doesn't linger.
     if (_tempPath != null) {
-      try {
-        File(_tempPath!).deleteSync();
-      } catch (_) {}
+      try { File(_tempPath!).deleteSync(); } catch (_) {}
     }
     super.dispose();
   }

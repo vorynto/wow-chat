@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:emoji_picker_flutter/emoji_picker_flutter.dart';
@@ -11,6 +12,7 @@ import '../../core/providers.dart';
 import '../../core/storage/app_lock.dart';
 import '../calls/call_screen.dart';
 import '../calls/call_log.dart';
+import '../gallery/gallery_repository.dart';
 import '../profile/user_avatar.dart';
 import 'gif_picker_screen.dart';
 import 'giphy_service.dart';
@@ -54,6 +56,48 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   late final Stream<List<CallLog>> _callLogs;
   bool _readReceipts = false;
   bool _marking = false;
+  final _vaultDone = <String>{}; // message ids already mirrored into the vault
+
+  static final _urlReg = RegExp(
+    r'((https?:\/\/|www\.)[^\s]+|[a-z0-9][a-z0-9.-]*\.[a-z]{2,}(?:\/[^\s]*)?)',
+    caseSensitive: false,
+  );
+
+  /// Mirror anything shared in this chat into the private Vault: images/videos/documents are
+  /// decrypted and re-stored in the encrypted vault; links are saved to the Links tab. Received
+  /// media never touches the phone's public gallery — it lives only here.
+  void _autoSaveToVault(List<ChatMessage> msgs) {
+    final gallery = ref.read(galleryRepositoryProvider);
+    final chat = ref.read(chatRepositoryProvider);
+    for (final m in msgs) {
+      if (_vaultDone.contains(m.id)) continue;
+      _vaultDone.add(m.id);
+      final c = m.content;
+      if (c == null) continue;
+      if (c.isMedia && m.mediaPath != null && c.mediaKey != null) {
+        () async {
+          try {
+            final bytes = await chat.mediaBytes(m.id, m.mediaPath!, c.mediaKey!);
+            await gallery.importBytes(
+              name: c.mediaName ?? m.id,
+              bytes: bytes,
+              type: GalleryRepository.typeForMime(c.mediaType ?? ''),
+              id: 'msg_${m.id}',
+            );
+          } catch (_) {}
+        }();
+      } else if ((c.text ?? '').isNotEmpty) {
+        final matches = _urlReg.allMatches(c.text!).toList();
+        if (matches.isNotEmpty) {
+          () async {
+            for (final mt in matches) {
+              await gallery.addLink(mt.group(0)!, sourceId: 'link_${m.id}_${mt.start}');
+            }
+          }();
+        }
+      }
+    }
+  }
 
   @override
   void initState() {
@@ -241,9 +285,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         ));
   }
 
-  Future<void> _attach() async {
+  Future<void> _attach({FileType type = FileType.any}) async {
     AppLockService.instance.suppressNextLeave();
-    final res = await FilePicker.platform.pickFiles(withData: true);
+    final res = await FilePicker.platform.pickFiles(type: type, withData: true);
     if (res == null || res.files.isEmpty || res.files.first.bytes == null) return;
     final f = res.files.first;
     final repo = ref.read(chatRepositoryProvider);
@@ -257,6 +301,30 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           replyTo: reply,
           ttlSec: ttl,
         ));
+  }
+
+  Future<void> _captureCamera() async {
+    AppLockService.instance.suppressNextLeave();
+    try {
+      final shot = await ImagePicker().pickImage(source: ImageSource.camera, imageQuality: 85);
+      if (shot == null) return;
+      final bytes = await shot.readAsBytes();
+      final repo = ref.read(chatRepositoryProvider);
+      await _run((reply, ttl) => repo.sendMedia(
+            conversationId: widget.conversationId,
+            otherUserId: widget.otherUserId,
+            otherDeviceId: widget.otherDeviceId,
+            fileName: shot.name.isEmpty ? 'photo.jpg' : shot.name,
+            mimeType: 'image/jpeg',
+            bytes: bytes,
+            replyTo: reply,
+            ttlSec: ttl,
+          ));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Camera failed: $e')));
+      }
+    }
   }
 
   Future<void> _sendGif() async {
@@ -385,28 +453,48 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   void _openAttachSheet() {
     showModalBottomSheet<void>(
       context: context,
+      backgroundColor: const Color(0xFF121A24),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
       builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+          child: Wrap(
+            spacing: 20,
+            runSpacing: 20,
+            alignment: WrapAlignment.start,
+            children: [
+              _attachTile(ctx, Icons.photo_library_rounded, 'Gallery', const Color(0xFF7C4DFF),
+                  () => _attach(type: FileType.media)),
+              _attachTile(ctx, Icons.photo_camera_rounded, 'Camera', const Color(0xFFEC4899),
+                  _captureCamera),
+              _attachTile(ctx, Icons.description_rounded, 'Document', const Color(0xFF6366F1),
+                  () => _attach(type: FileType.any)),
+              _attachTile(ctx, Icons.gif_box_rounded, 'GIF', const Color(0xFFF59E0B), _sendGif),
+              _attachTile(ctx, Icons.sticky_note_2_rounded, 'Sticker', const Color(0xFF10B981),
+                  _pickSticker),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _attachTile(BuildContext ctx, IconData icon, String label, Color color, VoidCallback onTap) {
+    final w = (MediaQuery.of(ctx).size.width - 32 - 60) / 4; // 4 across
+    return SizedBox(
+      width: w,
+      child: GestureDetector(
+        onTap: () { Navigator.pop(ctx); onTap(); },
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          ListTile(
-            leading: const Icon(Icons.image_outlined),
-            title: const Text('Photo / Video'),
-            onTap: () { Navigator.pop(ctx); _attach(); },
+          Container(
+            height: 60, width: 60,
+            decoration: BoxDecoration(color: color.withValues(alpha: 0.18), shape: BoxShape.circle),
+            child: Icon(icon, color: color, size: 28),
           ),
-          ListTile(
-            leading: const Icon(Icons.insert_drive_file_outlined),
-            title: const Text('Document'),
-            onTap: () { Navigator.pop(ctx); _attach(); },
-          ),
-          ListTile(
-            leading: const Icon(Icons.gif_box_outlined),
-            title: const Text('GIF'),
-            onTap: () { Navigator.pop(ctx); _sendGif(); },
-          ),
-          ListTile(
-            leading: const Icon(Icons.sticky_note_2_outlined),
-            title: const Text('Sticker'),
-            onTap: () { Navigator.pop(ctx); _pickSticker(); },
-          ),
+          const SizedBox(height: 8),
+          Text(label, style: const TextStyle(color: Colors.white70, fontSize: 12)),
         ]),
       ),
     );
@@ -569,6 +657,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     if (events.length != _lastCount) { _lastCount = events.length; _scrollToBottom(); }
                     // Acknowledge the other side's messages now that they're on screen.
                     _ackIncoming(msgs, me);
+                    // Mirror shared media/links into the private vault.
+                    _autoSaveToVault(msgs);
 
                     return ListView.builder(
                       controller: _scroll,
@@ -678,7 +768,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                           ),
                           IconButton(
                             icon: Icon(Icons.camera_alt_outlined, color: Colors.grey.shade400),
-                            onPressed: _sending ? null : _attach,
+                            onPressed: _sending ? null : _captureCamera,
                           ),
                           const SizedBox(width: 4),
                         ],
@@ -712,7 +802,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               height: 256,
               child: EmojiPicker(
                 textEditingController: _input,
-                config: const Config(height: 256),
+                config: const Config(
+                  height: 256,
+                  emojiViewConfig: EmojiViewConfig(backgroundColor: Colors.black),
+                  categoryViewConfig: CategoryViewConfig(
+                    backgroundColor: Colors.black,
+                    iconColorSelected: Colors.white,
+                    indicatorColor: Color(0xFF25D366),
+                  ),
+                  bottomActionBarConfig: BottomActionBarConfig(backgroundColor: Colors.black),
+                  searchViewConfig: SearchViewConfig(backgroundColor: Colors.black),
+                ),
               ),
             ),
         ],

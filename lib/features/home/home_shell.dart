@@ -82,7 +82,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         destinations: const [
           NavigationDestination(icon: Icon(Icons.chat_bubble_outline), label: 'Chats'),
           NavigationDestination(icon: Icon(Icons.call_outlined), label: 'Calls'),
-          NavigationDestination(icon: Icon(Icons.photo_library_outlined), label: 'Gallery'),
+          NavigationDestination(icon: Icon(Icons.lock_person_outlined), label: 'Vault'),
           NavigationDestination(icon: Icon(Icons.lock_outline), label: 'Privacy'),
         ],
       ),

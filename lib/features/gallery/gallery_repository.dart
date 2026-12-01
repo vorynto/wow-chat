@@ -10,11 +10,12 @@ class GalleryItem {
   GalleryItem({
     required this.id,
     required this.name,
-    required this.type, // 'image' | 'video'
+    required this.type, // 'image' | 'video' | 'document' | 'link'
     required this.size,
     required this.createdAt,
     required this.path,
     required this.keymat,
+    this.url,
   });
   final String id;
   final String name;
@@ -23,8 +24,12 @@ class GalleryItem {
   final DateTime createdAt;
   final String path;
   final String keymat;
+  final String? url; // for 'link' items
 
   bool get isVideo => type == 'video';
+  bool get isImage => type == 'image';
+  bool get isDocument => type == 'document';
+  bool get isLink => type == 'link';
 
   factory GalleryItem.fromRow(Map<String, Object?> r) => GalleryItem(
         id: r['id'] as String,
@@ -32,8 +37,9 @@ class GalleryItem {
         type: r['type'] as String,
         size: r['size'] as int? ?? 0,
         createdAt: DateTime.tryParse(r['created_at'] as String? ?? '') ?? DateTime.now(),
-        path: r['path'] as String,
-        keymat: r['keymat'] as String,
+        path: r['path'] as String? ?? '',
+        keymat: r['keymat'] as String? ?? '',
+        url: r['url'] as String?,
       );
 }
 
@@ -66,29 +72,72 @@ class GalleryRepository {
   }
 
   /// Import raw bytes (e.g. from a device asset): encrypt, store ciphertext + metadata.
-  Future<void> importBytes({required String name, required Uint8List bytes, String? type}) async {
-    final (cipher, keymat) = await E2EService.encryptMedia(bytes);
+  /// Pass [id] to make the import idempotent (e.g. a chat message's id), so the same media is
+  /// never saved to the vault twice.
+  Future<void> importBytes({
+    required String name,
+    required Uint8List bytes,
+    String? type,
+    String? id,
+  }) async {
+    final itemId = id ?? DateTime.now().microsecondsSinceEpoch.toString();
+    final db = await EncryptedDb.instance();
+    if (id != null) {
+      final existing = await db.query('gallery_items', where: 'id = ?', whereArgs: [itemId], limit: 1);
+      if (existing.isNotEmpty) return;
+    }
 
-    final id = DateTime.now().microsecondsSinceEpoch.toString();
+    final (cipher, keymat) = await E2EService.encryptMedia(bytes);
     final dir = await _dir();
-    final outPath = '${dir.path}/$id.enc';
+    final outPath = '${dir.path}/$itemId.enc';
     await File(outPath).writeAsBytes(cipher, flush: true);
 
-    final db = await EncryptedDb.instance();
     await db.insert('gallery_items', {
-      'id': id,
+      'id': itemId,
       'path': outPath,
       'name': name,
       'type': type ?? _typeFor(name),
       'keymat': keymat,
       'size': bytes.length,
       'created_at': DateTime.now().toIso8601String(),
-    });
+      'url': null,
+    }, conflictAlgorithm: ConflictAlgorithm.ignore);
   }
 
-  Future<List<GalleryItem>> list() async {
+  /// Document MIME → vault type.
+  static String typeForMime(String mime) {
+    if (mime.startsWith('image/')) return 'image';
+    if (mime.startsWith('video/')) return 'video';
+    return 'document';
+  }
+
+  /// Save a shared link into the vault (deduped by URL).
+  Future<void> addLink(String url, {String? sourceId}) async {
+    final clean = url.trim();
+    if (clean.isEmpty) return;
     final db = await EncryptedDb.instance();
-    final rows = await db.query('gallery_items', orderBy: 'created_at DESC');
+    final dup = await db.query('gallery_items',
+        where: "type = 'link' AND url = ?", whereArgs: [clean], limit: 1);
+    if (dup.isNotEmpty) return;
+    final id = sourceId ?? 'link_${DateTime.now().microsecondsSinceEpoch}';
+    await db.insert('gallery_items', {
+      'id': id,
+      'path': '',
+      'name': clean,
+      'type': 'link',
+      'keymat': '',
+      'size': 0,
+      'created_at': DateTime.now().toIso8601String(),
+      'url': clean,
+    }, conflictAlgorithm: ConflictAlgorithm.ignore);
+  }
+
+  Future<List<GalleryItem>> list({String? type}) async {
+    final db = await EncryptedDb.instance();
+    final rows = type == null
+        ? await db.query('gallery_items', orderBy: 'created_at DESC')
+        : await db.query('gallery_items',
+            where: 'type = ?', whereArgs: [type], orderBy: 'created_at DESC');
     return rows.map(GalleryItem.fromRow).toList();
   }
 
