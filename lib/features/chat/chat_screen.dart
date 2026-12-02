@@ -7,6 +7,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:video_player/video_player.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:emoji_picker_flutter/emoji_picker_flutter.dart';
 
@@ -16,6 +17,7 @@ import '../calls/call_screen.dart';
 import '../calls/call_log.dart';
 import '../gallery/gallery_repository.dart';
 import '../profile/user_avatar.dart';
+import 'chat_repository.dart';
 import 'gif_picker_screen.dart';
 import 'giphy_service.dart';
 import 'link_text.dart';
@@ -573,28 +575,54 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final c = m.content!;
     final repo = ref.read(chatRepositoryProvider);
     if (c.isImageLike) {
-      return ConstrainedBox(
-        constraints: const BoxConstraints(maxHeight: 220, maxWidth: 240),
-        child: FutureBuilder<Uint8List>(
-          future: repo.mediaBytes(m.id, m.mediaPath!, c.mediaKey!),
-          builder: (_, snap) => snap.hasData
-              ? ClipRRect(
-                  borderRadius: BorderRadius.circular(10),
-                  child: Image.memory(snap.data!, fit: BoxFit.cover, gaplessPlayback: true))
-              : const SizedBox(height: 120, width: 120, child: Center(child: CircularProgressIndicator())),
+      return GestureDetector(
+        onTap: () => _openMedia(m),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 220, maxWidth: 240),
+          child: FutureBuilder<Uint8List>(
+            future: repo.mediaBytes(m.id, m.mediaPath!, c.mediaKey!),
+            builder: (_, snap) => snap.hasData
+                ? ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: Image.memory(snap.data!, fit: BoxFit.cover, gaplessPlayback: true))
+                : const SizedBox(height: 120, width: 120, child: Center(child: CircularProgressIndicator())),
+          ),
+        ),
+      );
+    }
+    if (c.isVideo) {
+      return GestureDetector(
+        onTap: () => _openMedia(m),
+        child: Container(
+          height: 150, width: 220,
+          decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(10)),
+          child: const Center(child: Icon(Icons.play_circle_fill, size: 54, color: Colors.white)),
         ),
       );
     }
     return InkWell(
-      onTap: () => _openFile(m),
+      onTap: () => _openMedia(m),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
         const Icon(Icons.insert_drive_file, size: 20),
         const SizedBox(width: 6),
         Flexible(child: Text(c.mediaName ?? 'File')),
         const SizedBox(width: 6),
-        const Icon(Icons.download, size: 16),
+        const Icon(Icons.open_in_new, size: 16),
       ]),
     );
+  }
+
+  /// Open shared media: images/videos in an in-app viewer, documents in their external app.
+  Future<void> _openMedia(ChatMessage m) async {
+    final c = m.content;
+    if (c == null) return;
+    if (c.isImageLike || c.isVideo) {
+      Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => _ChatMediaViewer(message: m, repo: ref.read(chatRepositoryProvider)),
+      ));
+    } else {
+      await _openFile(m);
+    }
   }
 
   Widget _body(ChatMessage m, bool mine, String? me) {
@@ -627,6 +655,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   Widget _linkPreviewCard(LinkPreview lp) {
     final thumb = lp.thumbB64 == null || lp.thumbB64!.isEmpty ? null : base64.decode(lp.thumbB64!);
     final host = Uri.tryParse(lp.url)?.host ?? '';
+    Widget? image;
+    if (thumb != null) {
+      image = Image.memory(thumb, height: 130, width: 260, fit: BoxFit.cover, gaplessPlayback: true);
+    } else if ((lp.imageUrl ?? '').isNotEmpty) {
+      // Fallback: load the preview image over the network when byte-embed wasn't possible.
+      image = Image.network(
+        lp.imageUrl!,
+        height: 130, width: 260, fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+        loadingBuilder: (ctx, child, p) =>
+            p == null ? child : const SizedBox(height: 130, width: 260, child: Center(child: CircularProgressIndicator(strokeWidth: 2))),
+      );
+    }
     return GestureDetector(
       onTap: () => _openLink(lp.url),
       child: Container(
@@ -637,10 +678,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           borderRadius: BorderRadius.circular(10),
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-          if (thumb != null)
+          if (image != null)
             ClipRRect(
               borderRadius: const BorderRadius.vertical(top: Radius.circular(10)),
-              child: Image.memory(thumb, height: 130, width: 260, fit: BoxFit.cover, gaplessPlayback: true),
+              child: image,
             ),
           Padding(
             padding: const EdgeInsets.all(8),
@@ -924,6 +965,83 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+/// Full-screen viewer for a chat image or video. Decrypts the media in memory (image) or to a
+/// temporary file (video) that is deleted on close, so plaintext never lingers.
+class _ChatMediaViewer extends StatefulWidget {
+  const _ChatMediaViewer({required this.message, required this.repo});
+  final ChatMessage message;
+  final ChatRepository repo;
+  @override
+  State<_ChatMediaViewer> createState() => _ChatMediaViewerState();
+}
+
+class _ChatMediaViewerState extends State<_ChatMediaViewer> {
+  Uint8List? _imageBytes;
+  VideoPlayerController? _video;
+  String? _tempPath;
+  String? _error;
+
+  bool get _isVideo => widget.message.content?.isVideo ?? false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final m = widget.message;
+    final c = m.content!;
+    try {
+      final bytes = await widget.repo.mediaBytes(m.id, m.mediaPath!, c.mediaKey!);
+      if (_isVideo) {
+        final dir = await getTemporaryDirectory();
+        final f = File('${dir.path}/${m.id}_${c.mediaName ?? 'video.mp4'}');
+        await f.writeAsBytes(bytes, flush: true);
+        _tempPath = f.path;
+        final ctrl = VideoPlayerController.file(f);
+        await ctrl.initialize();
+        await ctrl.setLooping(true);
+        await ctrl.play();
+        if (mounted) setState(() => _video = ctrl);
+      } else {
+        if (mounted) setState(() => _imageBytes = bytes);
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = '$e');
+    }
+  }
+
+  @override
+  void dispose() {
+    _video?.dispose();
+    if (_tempPath != null) {
+      try { File(_tempPath!).deleteSync(); } catch (_) {}
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final name = widget.message.content?.mediaName ?? '';
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(backgroundColor: Colors.black, foregroundColor: Colors.white, title: Text(name)),
+      body: Center(
+        child: _error != null
+            ? Text('Could not open: $_error', style: const TextStyle(color: Colors.white70))
+            : _isVideo
+                ? (_video == null
+                    ? const CircularProgressIndicator()
+                    : AspectRatio(aspectRatio: _video!.value.aspectRatio, child: VideoPlayer(_video!)))
+                : (_imageBytes == null
+                    ? const CircularProgressIndicator()
+                    : InteractiveViewer(child: Image.memory(_imageBytes!))),
       ),
     );
   }

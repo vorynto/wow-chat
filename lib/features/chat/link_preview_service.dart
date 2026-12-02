@@ -53,14 +53,22 @@ class LinkPreviewService {
 
       final title = _decode(meta('og:title') ?? meta('twitter:title') ?? titleTag());
       final desc = _decode(meta('og:description') ?? meta('twitter:description') ?? meta('description'));
-      final imageUrl = meta('og:image') ?? meta('twitter:image') ?? meta('og:image:url');
+      final rawImage = meta('og:image') ?? meta('twitter:image') ?? meta('og:image:url');
+      final imageUrl = (rawImage != null && rawImage.isNotEmpty) ? _absolute(uri, rawImage) : null;
 
       String? thumb;
-      if (imageUrl != null && imageUrl.isNotEmpty) {
-        thumb = await _thumb(_absolute(uri, imageUrl));
+      if (imageUrl != null) {
+        thumb = await _thumb(imageUrl, referer: rawUrl);
       }
-      if (title == null && desc == null && thumb == null) return null;
-      return LinkPreview(url: rawUrl, title: title, description: desc, thumbB64: thumb);
+      if (title == null && desc == null && thumb == null && imageUrl == null) return null;
+      // Keep imageUrl as a fallback so the preview still shows an image when byte-embed fails.
+      return LinkPreview(
+        url: rawUrl,
+        title: title,
+        description: desc,
+        thumbB64: thumb,
+        imageUrl: imageUrl,
+      );
     } catch (_) {
       return null;
     }
@@ -75,13 +83,17 @@ class LinkPreviewService {
   }
 
   /// Download an image and downscale to a small PNG thumbnail (base64). Caps the source size.
-  static Future<String?> _thumb(String imageUrl) async {
+  static Future<String?> _thumb(String imageUrl, {String? referer}) async {
     try {
       final uri = Uri.tryParse(imageUrl);
       if (uri == null) return null;
-      final resp = await http.get(uri).timeout(const Duration(seconds: 5));
+      final resp = await http.get(uri, headers: {
+        'User-Agent': 'Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Mobile',
+        'Accept': 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+        if (referer != null) 'Referer': referer,
+      }).timeout(const Duration(seconds: 6));
       if (resp.statusCode != 200 || resp.bodyBytes.isEmpty) return null;
-      if (resp.bodyBytes.length > 6 * 1024 * 1024) return null; // skip huge images
+      if (resp.bodyBytes.length > 8 * 1024 * 1024) return null; // skip huge images
       final codec = await ui.instantiateImageCodec(
           Uint8List.fromList(resp.bodyBytes), targetWidth: 480);
       final frame = await codec.getNextFrame();
