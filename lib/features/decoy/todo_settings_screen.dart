@@ -122,7 +122,9 @@ class _TodoSettingsScreenState extends State<TodoSettingsScreen> {
       appBar: AppBar(
         title: const Text('Todo settings'),
         backgroundColor: Colors.transparent,
-        foregroundColor: const Color(0xFF4B3B8F),
+        foregroundColor: Theme.of(context).brightness == Brightness.dark
+            ? Colors.white
+            : const Color(0xFF4B3B8F),
         centerTitle: true,
       ),
       body: SafeArea(
@@ -167,10 +169,29 @@ class _TodoSettingsScreenState extends State<TodoSettingsScreen> {
             ),
             const SizedBox(height: 20),
 
+            // Appearance.
+            _card(
+              child: ValueListenableBuilder<bool>(
+                valueListenable: TodoProfile.instance.darkMode,
+                builder: (_, dark, __) => Row(children: [
+                  Icon(dark ? Icons.dark_mode : Icons.light_mode, color: const Color(0xFF7C4DFF)),
+                  const SizedBox(width: 12),
+                  const Expanded(child: Text('Dark mode', style: TextStyle(fontWeight: FontWeight.w600))),
+                  Switch(value: dark, onChanged: (v) => TodoProfile.instance.setDarkMode(v)),
+                ]),
+              ),
+            ),
+            const SizedBox(height: 20),
+
             Row(children: [
-              const Expanded(
+              Expanded(
                 child: Text('Categories',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Color(0xFF4B3B8F))),
+                    style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: Theme.of(context).brightness == Brightness.dark
+                            ? Colors.white
+                            : const Color(0xFF4B3B8F))),
               ),
               TextButton.icon(
                 onPressed: () => _categoryDialog(),
@@ -232,14 +253,17 @@ class _TodoSettingsScreenState extends State<TodoSettingsScreen> {
     );
   }
 
-  Widget _card({required Widget child, EdgeInsets? margin}) => Container(
-        margin: margin,
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(18),
-          boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 12, offset: const Offset(0, 4))],
-        ),
-        child: child,
-      );
+  Widget _card({required Widget child, EdgeInsets? margin}) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      margin: margin,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: dark ? Theme.of(context).colorScheme.surfaceContainerHighest : Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: dark ? 0.2 : 0.05), blurRadius: 12, offset: const Offset(0, 4))],
+      ),
+      child: child,
+    );
+  }
 }

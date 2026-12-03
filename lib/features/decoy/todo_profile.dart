@@ -15,6 +15,7 @@ class TodoProfile {
 
   final name = ValueNotifier<String>('');
   final avatar = ValueNotifier<Uint8List?>(null); // decoded PNG bytes, or null
+  final darkMode = ValueNotifier<bool>(false); // To-Do app dark theme
   bool _loaded = false;
 
   Future<File> _file() async {
@@ -30,6 +31,7 @@ class TodoProfile {
       if (await f.exists()) {
         final j = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
         name.value = j['name'] as String? ?? '';
+        darkMode.value = j['dark'] as bool? ?? false;
         final b64 = j['avatar'] as String?;
         avatar.value = (b64 == null || b64.isEmpty) ? null : base64.decode(b64);
       }
@@ -41,9 +43,15 @@ class TodoProfile {
       final f = await _file();
       await f.writeAsString(jsonEncode({
         'name': name.value,
+        'dark': darkMode.value,
         'avatar': avatar.value == null ? '' : base64.encode(avatar.value!),
       }));
     } catch (_) {}
+  }
+
+  Future<void> setDarkMode(bool v) async {
+    darkMode.value = v;
+    await _save();
   }
 
   Future<void> setName(String v) async {

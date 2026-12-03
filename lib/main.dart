@@ -7,6 +7,7 @@ import 'core/notifications/reminder_service.dart';
 import 'core/storage/app_lock.dart';
 import 'core/supabase/supabase_service.dart';
 import 'features/chat/message_notifier.dart';
+import 'features/decoy/todo_profile.dart';
 import 'app.dart';
 
 Future<void> main() async {
@@ -22,6 +23,8 @@ Future<void> main() async {
   // Load the "lock when I leave the app" preference up front so the vault can enforce it the
   // moment it opens.
   await AppLockService.instance.load();
+  // Load the To-Do profile (incl. dark-mode choice) so the decoy opens in the right theme.
+  await TodoProfile.instance.ensureLoaded();
 
   // Local task reminders/alarms for the to-do app (best-effort; failure never blocks startup).
   await ReminderService.instance.init();

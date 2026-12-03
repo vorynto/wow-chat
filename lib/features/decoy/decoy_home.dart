@@ -88,17 +88,21 @@ class _DecoyHomeState extends State<DecoyHome> {
       const TodoSettingsScreen(),
     ];
 
-    return Theme(
-      data: AppTheme.light(),
+    return ValueListenableBuilder<bool>(
+      valueListenable: TodoProfile.instance.darkMode,
+      builder: (context, dark, __) => Theme(
+      data: dark ? AppTheme.dark() : AppTheme.light(),
       child: Builder(
         builder: (context) => Scaffold(
           extendBody: true,
           body: Container(
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
-                colors: [Color(0xFFF3F0FF), Color(0xFFFDFDFF)],
+                colors: dark
+                    ? const [Color(0xFF14121C), Color(0xFF0E0D14)]
+                    : const [Color(0xFFF3F0FF), Color(0xFFFDFDFF)],
               ),
             ),
             child: IndexedStack(index: _index, children: pages),
@@ -112,7 +116,7 @@ class _DecoyHomeState extends State<DecoyHome> {
           bottomNavigationBar: BottomAppBar(
             shape: const CircularNotchedRectangle(),
             notchMargin: 8,
-            color: const Color(0xFFEDE9FE),
+            color: dark ? const Color(0xFF1C1826) : const Color(0xFFEDE9FE),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceAround,
               children: [
@@ -125,6 +129,7 @@ class _DecoyHomeState extends State<DecoyHome> {
             ),
           ),
         ),
+      ),
       ),
     );
   }
