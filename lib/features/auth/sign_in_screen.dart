@@ -6,13 +6,13 @@ import 'package:flutter_animate/flutter_animate.dart';
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 
-enum _Mode { login, signup, otp }
+enum _Mode { login, signup }
 
-/// Account access:
+/// Account access (password-only; no email-code login and no email password reset — so an
+/// attacker who gains access to the email cannot get into the account):
 ///  - login: email + password (returning users).
 ///  - signup: email + password, verified ONCE by an email OTP; the password is then set so
-///    future logins use it.
-///  - otp: one-time email code (for accounts created before passwords existed).
+///    future logins use it. The email code is ONLY ever used to confirm a brand-new account.
 class SignInScreen extends ConsumerStatefulWidget {
   const SignInScreen({super.key});
   @override
@@ -64,7 +64,7 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
   String _humanize(Object e) {
     final s = e.toString().toLowerCase();
     if (s.contains('invalid login') || s.contains('invalid credentials')) {
-      return 'Wrong email or password. New here? Create an account, or use a one-time code.';
+      return 'Wrong email or password. New here? Create an account.';
     }
     if (s.contains('expired') || s.contains('otp_expired') || s.contains('invalid')) {
       return 'That code expired or was already used. Tap Resend and enter the fresh code.';
@@ -103,19 +103,6 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
       await auth.verifyEmailOtp(_email.text, _code.text);
       await auth.setPassword(_password.text); // set the password for future logins
     });
-  }
-
-  Future<void> _otpSendCode() async {
-    if (!_validEmail) { setState(() => _error = 'Enter a valid email.'); return; }
-    await _run(() async {
-      await ref.read(authServiceProvider).sendEmailOtp(_email.text);
-      setState(() => _codeSent = true);
-      _cooldown();
-    });
-  }
-
-  Future<void> _otpVerify() async {
-    await _run(() => ref.read(authServiceProvider).verifyEmailOtp(_email.text, _code.text));
   }
 
   // ───────────────────────── UI ─────────────────────────
@@ -174,7 +161,6 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
           const SizedBox(height: 16),
           FilledButton(onPressed: _busy ? null : _login, child: _busyOr('Sign in')),
           TextButton(onPressed: _busy ? null : () => _setMode(_Mode.signup), child: const Text('Create an account')),
-          TextButton(onPressed: _busy ? null : () => _setMode(_Mode.otp), child: const Text('Use a one-time email code')),
         ];
 
       case _Mode.signup:
@@ -210,32 +196,6 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
               child: Text(_resendIn > 0 ? 'Resend in ${_resendIn}s' : 'Resend code'),
             ),
           TextButton(onPressed: _busy ? null : () => _setMode(_Mode.login), child: const Text('I already have an account')),
-        ];
-
-      case _Mode.otp:
-        return [
-          Text('Email code', style: t.headlineSmall),
-          const SizedBox(height: 6),
-          Text('Sign in with a one-time code (no password needed).', style: t.bodySmall),
-          const SizedBox(height: 20),
-          emailField,
-          if (_codeSent) ...[
-            const SizedBox(height: 12),
-            TextField(controller: _code, keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: 'Verification code')),
-          ],
-          errorWidget,
-          const SizedBox(height: 16),
-          FilledButton(
-            onPressed: _busy ? null : (_codeSent ? _otpVerify : _otpSendCode),
-            child: _busyOr(_codeSent ? 'Verify' : 'Send code'),
-          ),
-          if (_codeSent)
-            TextButton(
-              onPressed: (_busy || _resendIn > 0) ? null : _otpSendCode,
-              child: Text(_resendIn > 0 ? 'Resend in ${_resendIn}s' : 'Resend code'),
-            ),
-          TextButton(onPressed: _busy ? null : () => _setMode(_Mode.login), child: const Text('Back to password sign-in')),
         ];
     }
   }
