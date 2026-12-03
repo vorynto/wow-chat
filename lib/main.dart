@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 
+import 'core/backup/backup_service.dart';
 import 'core/config/app_config.dart';
 import 'core/notifications/reminder_service.dart';
 import 'core/storage/app_lock.dart';
@@ -31,6 +32,8 @@ Future<void> main() async {
 
   if (AppConfig.isConfigured) {
     await SupabaseService.init();
+    // Restore the cached backup key (survives app restarts, not reinstalls).
+    await BackupService.instance.loadCached();
     // Watch for incoming chat messages and surface disguised To-Do notifications.
     MessageNotifier.instance.start();
   }

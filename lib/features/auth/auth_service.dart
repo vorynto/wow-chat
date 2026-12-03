@@ -1,5 +1,6 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../core/backup/backup_service.dart';
 import '../../core/config/device_id.dart';
 import '../../core/crypto/key_manager.dart';
 import '../../core/storage/secure_store.dart';
@@ -25,13 +26,23 @@ class AuthService {
         shouldCreateUser: true,
       );
 
-  /// Password sign-in for returning users (after they set a password at signup).
-  Future<void> signInWithPassword(String email, String password) =>
-      _db.auth.signInWithPassword(email: email.trim(), password: password);
+  /// Password sign-in for returning users (after they set a password at signup). On success we
+  /// unlock the encrypted backup and (once per install) restore chats + vault — this is what
+  /// brings everything back after a reinstall.
+  Future<void> signInWithPassword(String email, String password) async {
+    await _db.auth.signInWithPassword(email: email.trim(), password: password);
+    await BackupService.instance.onAuthenticated(password);
+  }
 
-  /// Set or change the account password (requires an active session).
+  /// Set or change the account password (requires an active session). Re-wraps the backup key so
+  /// backups stay readable, creating the backup identity on first use.
   Future<void> setPassword(String password) async {
     await _db.auth.updateUser(UserAttributes(password: password));
+    if (BackupService.instance.isUnlocked) {
+      await BackupService.instance.onPasswordChanged(password);
+    } else {
+      await BackupService.instance.onAuthenticated(password);
+    }
   }
 
   /// Step 2: verify the code. On success a session exists; the user may still need onboarding.

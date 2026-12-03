@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../core/backup/backup_service.dart';
 import '../../core/crypto/crypto_engine.dart';
 import '../../core/crypto/e2e_service.dart';
 import '../../core/supabase/supabase_service.dart';
@@ -140,7 +141,9 @@ class ChatRepository {
           ? null
           : DateTime.now().toUtc().add(Duration(seconds: ttlSec)).toIso8601String(),
     }).select('id').single();
-    await _cache.put(inserted['id'] as String, body);
+    final mid = inserted['id'] as String;
+    await _cache.put(mid, body);
+    BackupService.instance.backupMessage(mid, body); // fire-and-forget encrypted backup
   }
 
   /// Send a text message (optionally quoting another message).
@@ -285,6 +288,8 @@ class ChatRepository {
                 final address = await _crypto.sessions.ensureSession(otherUserId, otherDeviceId);
                 text = await _crypto.e2e.decryptText(address, r['body_enc'] as String);
                 await _cache.put(id, text);
+                BackupService.instance.backupMessage(id, text); // back up received message
+
               } catch (_) {
                 failed = true;
               }

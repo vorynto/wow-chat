@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite_sqlcipher/sqflite.dart';
 
+import '../../core/backup/backup_service.dart';
 import '../../core/crypto/e2e_service.dart';
 import '../../core/storage/encrypted_db.dart';
 
@@ -92,16 +93,20 @@ class GalleryRepository {
     final outPath = '${dir.path}/$itemId.enc';
     await File(outPath).writeAsBytes(cipher, flush: true);
 
+    final itemType = type ?? _typeFor(name);
     await db.insert('gallery_items', {
       'id': itemId,
       'path': outPath,
       'name': name,
-      'type': type ?? _typeFor(name),
+      'type': itemType,
       'keymat': keymat,
       'size': bytes.length,
       'created_at': DateTime.now().toIso8601String(),
       'url': null,
     }, conflictAlgorithm: ConflictAlgorithm.ignore);
+    // Encrypted cloud backup so the item survives a reinstall.
+    BackupService.instance.backupVaultItem(
+      id: itemId, name: name, type: itemType, keymat: keymat, size: bytes.length, localPath: outPath);
   }
 
   /// Document MIME → vault type.
@@ -134,16 +139,20 @@ class GalleryRepository {
       size = thumb.length;
     }
 
+    final linkName = (title == null || title.isEmpty) ? clean : title;
     await db.insert('gallery_items', {
       'id': id,
       'path': path,
-      'name': (title == null || title.isEmpty) ? clean : title,
+      'name': linkName,
       'type': 'link',
       'keymat': keymat,
       'size': size,
       'created_at': DateTime.now().toIso8601String(),
       'url': clean,
     }, conflictAlgorithm: ConflictAlgorithm.ignore);
+    BackupService.instance.backupVaultItem(
+      id: id, name: linkName, type: 'link', keymat: keymat, size: size, url: clean,
+      localPath: path.isEmpty ? null : path);
   }
 
   Future<List<GalleryItem>> list({String? type}) async {

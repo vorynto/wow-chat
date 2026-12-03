@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 
+import '../backup/backup_service.dart';
 import '../crypto/crypto_engine.dart';
 import '../supabase/supabase_service.dart';
 import 'encrypted_db.dart';
@@ -12,6 +13,12 @@ import 'secure_store.dart';
 /// but it is unreadable without the (now destroyed) keys.
 class WipeService {
   static Future<void> wipeEverything() async {
+    // Panic wipe deletes server-side data too: encrypted backups, vault files and the user's own
+    // chat/call rows — so a reinstall can NOT bring anything back. (Normal uninstall leaves the
+    // backup intact for recovery; only the panic code destroys it.)
+    try {
+      await BackupService.instance.wipeServer();
+    } catch (_) {}
     try {
       await SupabaseService.instance.signOut();
     } catch (_) {}
