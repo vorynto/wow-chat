@@ -27,6 +27,17 @@ jobs:
           channel: stable
           cache: true
 
+      # Use a COMMITTED, stable debug keystore so every build shares one signature. Without this
+      # each CI run generates a random debug key, so Android treats each APK as a different app
+      # and forces an uninstall (wiping local data) to update — which breaks in-place upgrades
+      # and the encrypted backup's ability to seed existing data. With a fixed key, users can
+      # install a new build OVER the old one and keep their data.
+      - name: Install stable debug keystore
+        run: |
+          mkdir -p ~/.android
+          cp ci/debug.keystore ~/.android/debug.keystore
+          keytool -list -keystore ~/.android/debug.keystore -storepass android | head -5 || true
+
       # Force EVERY Android module (app + all plugins) to a single compileSdk/minSdk via a
       # Gradle init script. This avoids the common "plugin X requires compileSdk N" and
       # mismatched-SDK failures without editing generated (kts) gradle files. Applied globally

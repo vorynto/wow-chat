@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -99,23 +100,20 @@ class BackupService {
           .eq('user_id', uid)
           .maybeSingle();
 
-      var createdNow = false;
       if (row == null) {
         await _createIdentity(password);
-        createdNow = true;
       } else {
         final ok = await _unlockFrom(row, password);
         if (!ok) return; // wrong password for the existing backup — leave it be
       }
 
-      // Rebuild local data from the backup once per install (covers reinstall).
+      // Once per install: pull anything backed up on the server into the local caches (covers
+      // reinstall), AND push any local data that isn't backed up yet (covers an in-place upgrade
+      // from a pre-backup version, where the decrypted messages/vault are still on the device).
       final restored = await _store.read(_restoredFlag);
       if (restored == null) {
-        if (createdNow) {
-          await _seedFromLocal(); // new identity: push whatever is already on this device
-        } else {
-          await restoreAll();
-        }
+        await restoreAll(); // pull server -> local (needed before chats render)
+        unawaited(_seedFromLocal()); // push local -> server in the background (can be slow)
         await _store.write(_restoredFlag, '1');
       }
     } catch (e) {
