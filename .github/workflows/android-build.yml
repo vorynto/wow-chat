@@ -32,11 +32,19 @@ jobs:
       # and forces an uninstall (wiping local data) to update — which breaks in-place upgrades
       # and the encrypted backup's ability to seed existing data. With a fixed key, users can
       # install a new build OVER the old one and keep their data.
-      - name: Install stable debug keystore
+      # If a committed keystore is present, use it so all builds share one signature (enables
+      # in-place updates). If not, fall back to the auto-generated debug key (build still works,
+      # but updating requires an uninstall).
+      - name: Install stable debug keystore (if present)
         run: |
           mkdir -p ~/.android
-          cp ci/debug.keystore ~/.android/debug.keystore
-          keytool -list -keystore ~/.android/debug.keystore -storepass android | head -5 || true
+          if [ -f ci/debug.keystore ]; then
+            cp ci/debug.keystore ~/.android/debug.keystore
+            echo "Using committed stable keystore."
+            keytool -list -keystore ~/.android/debug.keystore -storepass android | head -5 || true
+          else
+            echo "No committed keystore; using the auto-generated debug key."
+          fi
 
       # Force EVERY Android module (app + all plugins) to a single compileSdk/minSdk via a
       # Gradle init script. This avoids the common "plugin X requires compileSdk N" and
