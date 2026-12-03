@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_animate/flutter_animate.dart';
@@ -8,11 +7,11 @@ import '../../core/theme/app_theme.dart';
 
 enum _Mode { login, signup }
 
-/// Account access (password-only; no email-code login and no email password reset — so an
-/// attacker who gains access to the email cannot get into the account):
+/// Account access is password-only. The email is just a login identifier — it is never
+/// contacted (no email code, no email confirmation, no email password reset), so there is no
+/// email-based way into the account.
 ///  - login: email + password (returning users).
-///  - signup: email + password, verified ONCE by an email OTP; the password is then set so
-///    future logins use it. The email code is ONLY ever used to confirm a brand-new account.
+///  - signup: email + password (account created immediately).
 class SignInScreen extends ConsumerStatefulWidget {
   const SignInScreen({super.key});
   @override
@@ -24,31 +23,14 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
   final _email = TextEditingController();
   final _password = TextEditingController();
   final _confirm = TextEditingController();
-  final _code = TextEditingController();
-  bool _codeSent = false;
   bool _busy = false;
   String? _error;
-  int _resendIn = 0;
-  Timer? _timer;
 
   static final _emailRe = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
 
-  @override
-  void dispose() { _timer?.cancel(); super.dispose(); }
-
   void _setMode(_Mode m) => setState(() {
-        _mode = m; _codeSent = false; _error = null; _code.clear();
+        _mode = m; _error = null;
       });
-
-  void _cooldown() {
-    _resendIn = 30;
-    _timer?.cancel();
-    _timer = Timer.periodic(const Duration(seconds: 1), (t) {
-      if (!mounted) return;
-      setState(() => _resendIn--);
-      if (_resendIn <= 0) t.cancel();
-    });
-  }
 
   Future<void> _run(Future<void> Function() action) async {
     setState(() { _busy = true; _error = null; });
@@ -66,11 +48,17 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
     if (s.contains('invalid login') || s.contains('invalid credentials')) {
       return 'Wrong email or password. New here? Create an account.';
     }
-    if (s.contains('expired') || s.contains('otp_expired') || s.contains('invalid')) {
-      return 'That code expired or was already used. Tap Resend and enter the fresh code.';
+    if (s.contains('already registered') || s.contains('already exists') || s.contains('user_already')) {
+      return 'That email already has an account. Sign in instead.';
+    }
+    if (s.contains('not confirmed') || s.contains('email_not_confirmed')) {
+      return 'This project still requires email confirmation. Turn off "Confirm email" in Supabase Auth settings.';
     }
     if (s.contains('rate') || s.contains('limit') || s.contains('429')) {
       return 'Too many attempts. Wait a minute and try again.';
+    }
+    if (s.contains('weak') || s.contains('password')) {
+      return 'Please choose a stronger password (at least 6 characters).';
     }
     return e.toString();
   }
@@ -86,23 +74,11 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
     await _run(() => ref.read(authServiceProvider).signInWithPassword(_email.text, _password.text));
   }
 
-  Future<void> _signupSendCode() async {
+  Future<void> _signup() async {
     if (!_validEmail) { setState(() => _error = 'Enter a valid email.'); return; }
     if (_password.text.length < 6) { setState(() => _error = 'Password must be at least 6 characters.'); return; }
     if (_password.text != _confirm.text) { setState(() => _error = 'Passwords do not match.'); return; }
-    await _run(() async {
-      await ref.read(authServiceProvider).sendEmailOtp(_email.text);
-      setState(() => _codeSent = true);
-      _cooldown();
-    });
-  }
-
-  Future<void> _signupVerify() async {
-    await _run(() async {
-      final auth = ref.read(authServiceProvider);
-      await auth.verifyEmailOtp(_email.text, _code.text);
-      await auth.setPassword(_password.text); // set the password for future logins
-    });
+    await _run(() => ref.read(authServiceProvider).signUp(_email.text, _password.text));
   }
 
   // ───────────────────────── UI ─────────────────────────
@@ -132,7 +108,6 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
     final t = Theme.of(context).textTheme;
     final emailField = TextField(
       controller: _email,
-      enabled: !_codeSent,
       keyboardType: TextInputType.emailAddress,
       decoration: const InputDecoration(labelText: 'Email'),
     );
@@ -167,34 +142,19 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
         return [
           Text('Create account', style: t.headlineSmall),
           const SizedBox(height: 6),
-          Text(_codeSent
-              ? 'Enter the code emailed to ${_email.text.trim()} to finish.'
-              : "Set a password. We'll verify your email once with a code.", style: t.bodySmall),
+          Text('Choose an email and password. No email verification — your email is just your '
+              'login and is never contacted.', style: t.bodySmall),
           const SizedBox(height: 20),
           emailField,
-          if (!_codeSent) ...[
-            const SizedBox(height: 12),
-            TextField(controller: _password, obscureText: true,
-                decoration: const InputDecoration(labelText: 'Password (min 6 chars)')),
-            const SizedBox(height: 12),
-            TextField(controller: _confirm, obscureText: true,
-                decoration: const InputDecoration(labelText: 'Confirm password')),
-          ] else ...[
-            const SizedBox(height: 12),
-            TextField(controller: _code, keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: 'Verification code')),
-          ],
+          const SizedBox(height: 12),
+          TextField(controller: _password, obscureText: true,
+              decoration: const InputDecoration(labelText: 'Password (min 6 chars)')),
+          const SizedBox(height: 12),
+          TextField(controller: _confirm, obscureText: true,
+              decoration: const InputDecoration(labelText: 'Confirm password')),
           errorWidget,
           const SizedBox(height: 16),
-          FilledButton(
-            onPressed: _busy ? null : (_codeSent ? _signupVerify : _signupSendCode),
-            child: _busyOr(_codeSent ? 'Verify & create' : 'Send code'),
-          ),
-          if (_codeSent)
-            TextButton(
-              onPressed: (_busy || _resendIn > 0) ? null : _signupSendCode,
-              child: Text(_resendIn > 0 ? 'Resend in ${_resendIn}s' : 'Resend code'),
-            ),
+          FilledButton(onPressed: _busy ? null : _signup, child: _busyOr('Create account')),
           TextButton(onPressed: _busy ? null : () => _setMode(_Mode.login), child: const Text('I already have an account')),
         ];
     }

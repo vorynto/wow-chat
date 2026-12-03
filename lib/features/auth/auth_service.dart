@@ -18,17 +18,22 @@ class AuthService {
   Stream<AuthState> get authChanges => _db.auth.onAuthStateChange;
   bool get isSignedIn => _supabase.isSignedIn;
 
-  /// Step 1: request a 6-digit code by email. This both CREATES the account (if the email is
-  /// new) and signs in an existing one — `shouldCreateUser: true` makes it an email-OTP
-  /// sign-up + sign-in in a single flow.
-  Future<void> sendEmailOtp(String email) => _db.auth.signInWithOtp(
-        email: email.trim(),
-        shouldCreateUser: true,
-      );
+  /// Create an account with email + password only — no email code, no email confirmation step.
+  /// The email is just a login identifier; it is never contacted, so there is no email-based
+  /// attack surface. (Requires "Confirm email" to be OFF in the Supabase project.)
+  Future<void> signUp(String email, String password) async {
+    final e = email.trim();
+    await _db.auth.signUp(email: e, password: password);
+    // If the project still requires confirmation, a session won't exist yet — try an immediate
+    // password sign-in so the user can proceed without touching email.
+    if (_db.auth.currentSession == null) {
+      await _db.auth.signInWithPassword(email: e, password: password);
+    }
+    await BackupService.instance.onAuthenticated(password);
+  }
 
-  /// Password sign-in for returning users (after they set a password at signup). On success we
-  /// unlock the encrypted backup and (once per install) restore chats + vault — this is what
-  /// brings everything back after a reinstall.
+  /// Password sign-in for returning users. On success we unlock the encrypted backup and (once
+  /// per install) restore chats + vault — this is what brings everything back after a reinstall.
   Future<void> signInWithPassword(String email, String password) async {
     await _db.auth.signInWithPassword(email: email.trim(), password: password);
     await BackupService.instance.onAuthenticated(password);
@@ -42,22 +47,6 @@ class AuthService {
       await BackupService.instance.onPasswordChanged(password);
     } else {
       await BackupService.instance.onAuthenticated(password);
-    }
-  }
-
-  /// Step 2: verify the code. On success a session exists; the user may still need onboarding.
-  ///
-  /// A brand-new email (first-time signup) is verified under the `signup` OTP type, while an
-  /// existing email uses the `email` type. We don't know which applies, so we try `email`
-  /// first and fall back to `signup`. A failed verify does NOT consume the token, so retrying
-  /// with another type is safe.
-  Future<void> verifyEmailOtp(String email, String token) async {
-    final e = email.trim();
-    final t = token.replaceAll(RegExp(r'\s'), ''); // strip spaces from a pasted code
-    try {
-      await _db.auth.verifyOTP(type: OtpType.email, email: e, token: t);
-    } on AuthException {
-      await _db.auth.verifyOTP(type: OtpType.signup, email: e, token: t);
     }
   }
 
