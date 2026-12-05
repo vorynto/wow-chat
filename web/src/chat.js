@@ -3,6 +3,8 @@ import {
   ensureRegistered, peerDevice, encryptFor, decryptFrom,
 } from './signal.js';
 import { app, renderTodo, escapeHtml, toast, showModal, setChatOpen, LS } from './app.js';
+import { encryptMedia, uploadMedia, fetchMedia, mimeFor, isImage, isVideo } from './media.js';
+import { openVault } from './vault.js';
 
 let me = null;
 let conv = null; // {id, peerId, handle, peerDev}
@@ -31,7 +33,8 @@ async function renderConversations() {
   app.innerHTML = '';
   const root = document.createElement('div'); root.className = 'chat';
   root.innerHTML = `
-    <div class="bar"><button class="back" id="back">‹</button><div class="title">Chats</div></div>
+    <div class="bar"><button class="back" id="back">‹</button><div class="title">Chats</div>
+      <button class="back" id="vault" title="Vault">🗄</button></div>
     <div class="list" id="list"><div class="center">Loading…</div></div>
     <button class="plus" id="plus">✎</button>`;
   document.body.appendChild(root);
@@ -39,6 +42,7 @@ async function renderConversations() {
   cleanupOverlays(root);
   root.querySelector('#back').onclick = leaveChatToTodo;
   root.querySelector('#plus').onclick = newChat;
+  root.querySelector('#vault').onclick = () => openVault(me, renderConversations);
 
   const list = root.querySelector('#list');
   const { data: convs, error } = await supa
@@ -104,14 +108,19 @@ async function openConversation(id, peer) {
     </div>
     <div class="messages" id="msgs"><div class="center">Loading…</div></div>
     <div class="composer">
+      <button class="send" id="attach" style="background:#3a3550">📎</button>
       <textarea id="inp" rows="1" placeholder="Message"></textarea>
       <button class="send" id="send">➤</button>
-    </div>`;
+    </div>
+    <input type="file" id="file" class="hidden" />`;
   root.querySelector('#back').onclick = renderConversations;
   const inp = root.querySelector('#inp');
   inp.oninput = () => { inp.style.height = 'auto'; inp.style.height = Math.min(inp.scrollHeight, 120) + 'px'; };
   root.querySelector('#send').onclick = sendCurrent;
   inp.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendCurrent(); } };
+  const fileInput = root.querySelector('#file');
+  root.querySelector('#attach').onclick = () => fileInput.click();
+  fileInput.onchange = () => { const f = fileInput.files[0]; if (f) sendFile(f); fileInput.value = ''; };
 
   await loadMessages();
   subscribe();
@@ -135,11 +144,19 @@ async function toMessage(r) {
     try { text = await decryptFrom(conv.peerId, conv.peerDev, r.body_enc); cachePlain(r.id, text); }
     catch (_) { text = null; }
   }
-  let body = '…';
-  if (text != null) {
-    try { const j = JSON.parse(text); body = j.text ?? (j.caption || '[media]'); } catch (_) { body = text; }
-  } else body = mine ? '[sent]' : '[unable to decrypt]';
-  return { id: r.id, mine, body, at: new Date(r.created_at) };
+  let content = null;
+  if (text != null) { try { content = JSON.parse(text); } catch (_) { content = { kind: 'text', text }; } }
+  const m = { id: r.id, mine, at: new Date(r.created_at), kind: 'text', body: mine ? '[sent]' : '[unable to decrypt]' };
+  if (content) {
+    if (content.kind === 'media') {
+      m.kind = 'media';
+      m.media = { path: r.media_path, key: content.key, name: content.name || 'file', type: content.type || mimeFor(content.name || '') };
+      m.body = content.caption || '';
+    } else {
+      m.body = content.text ?? '';
+    }
+  }
+  return m;
 }
 
 function renderMessages() {
@@ -147,10 +164,71 @@ function renderMessages() {
   box.innerHTML = '';
   for (const m of msgs) {
     const el = document.createElement('div'); el.className = 'msg ' + (m.mine ? 'me' : 'them');
-    el.innerHTML = `${escapeHtml(m.body)}<div class="time">${fmtTime(m.at)}</div>`;
+    if (m.kind === 'media' && m.media && m.media.path && m.media.key) {
+      el.appendChild(mediaNode(m.media));
+      if (m.body) { const cap = document.createElement('div'); cap.textContent = m.body; el.appendChild(cap); }
+    } else {
+      el.appendChild(document.createTextNode(m.body));
+    }
+    const t = document.createElement('div'); t.className = 'time'; t.textContent = fmtTime(m.at);
+    el.appendChild(t);
     box.appendChild(el);
   }
   box.scrollTop = box.scrollHeight;
+}
+
+function mediaNode(media) {
+  if (isImage(media.type)) {
+    const img = document.createElement('img');
+    img.style.cssText = 'max-width:220px;max-height:260px;border-radius:10px;display:block;cursor:pointer';
+    img.alt = media.name;
+    fetchMedia(media.path, media.key).then((bytes) => {
+      const url = URL.createObjectURL(new Blob([bytes], { type: media.type }));
+      img.src = url; img.onclick = () => window.open(url, '_blank');
+    }).catch(() => { img.replaceWith(document.createTextNode('[image unavailable]')); });
+    return img;
+  }
+  if (isVideo(media.type)) {
+    const v = document.createElement('video');
+    v.controls = true; v.style.cssText = 'max-width:240px;border-radius:10px;display:block';
+    fetchMedia(media.path, media.key).then((bytes) => {
+      v.src = URL.createObjectURL(new Blob([bytes], { type: media.type }));
+    }).catch(() => {});
+    return v;
+  }
+  const a = document.createElement('button');
+  a.className = 'send'; a.style.cssText = 'background:#3a3550;width:auto;height:auto;padding:8px 12px;border-radius:10px;color:#fff';
+  a.textContent = '📄 ' + media.name;
+  a.onclick = async () => {
+    try {
+      const bytes = await fetchMedia(media.path, media.key);
+      const url = URL.createObjectURL(new Blob([bytes], { type: media.type }));
+      window.open(url, '_blank');
+    } catch (e) { toast('Open failed'); }
+  };
+  return a;
+}
+
+async function sendFile(file) {
+  if (!conv.peerDev) { toast('Can’t send yet — the other person must open the app once.'); return; }
+  toast('Encrypting…');
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const { cipher, keymat } = await encryptMedia(bytes);
+    const path = await uploadMedia(conv.id, cipher);
+    const type = file.type || mimeFor(file.name);
+    const body = JSON.stringify({ kind: 'media', name: file.name, type, key: keymat });
+    const envelope = await encryptFor(conv.peerId, conv.peerDev, body);
+    const tenant = (await supa.rpc('current_tenant_id')).data;
+    const { data, error } = await supa.from('messages').insert({
+      tenant_id: tenant, conversation_id: conv.id, sender_id: me, body_enc: envelope, media_path: path,
+    }).select('id, created_at, media_path').single();
+    if (error) throw error;
+    cachePlain(data.id, body);
+    msgs.push({ id: data.id, mine: true, kind: 'media', at: new Date(data.created_at), body: '',
+      media: { path, key: keymat, name: file.name, type } });
+    renderMessages();
+  } catch (e) { toast('Send failed: ' + (e.message || e)); }
 }
 function fmtTime(d) { let h = d.getHours() % 12; if (h === 0) h = 12; return `${h}:${String(d.getMinutes()).padStart(2, '0')} ${d.getHours() < 12 ? 'AM' : 'PM'}`; }
 

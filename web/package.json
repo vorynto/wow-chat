@@ -8,8 +8,9 @@
     "build": "vite build"
   },
   "dependencies": {
+    "@privacyresearch/libsignal-protocol-typescript": "0.0.16",
     "@supabase/supabase-js": "2.45.0",
-    "@privacyresearch/libsignal-protocol-typescript": "0.0.16"
+    "libsodium-wrappers": "^0.7.15"
   },
   "devDependencies": {
     "vite": "5.4.21"
