@@ -49,6 +49,8 @@ async function renderConversations() {
     .from('conversations').select('id, is_group, created_at').order('created_at', { ascending: false });
   if (error) { list.innerHTML = `<div class="center">Couldn’t load chats: ${escapeHtml(error.message)}</div>`; return; }
   if (!convs || !convs.length) { list.innerHTML = `<div class="center">No conversations yet.<br>Tap ✎ to start one.</div>`; return; }
+  // Being in the app = incoming messages are "delivered" (double tick for the sender).
+  for (const c of convs) supa.rpc('mark_messages_delivered', { p_conversation: c.id }).then(() => {}, () => {});
   list.innerHTML = '';
   for (const c of convs) {
     const peer = await conversationPeer(c.id);
@@ -135,6 +137,8 @@ async function loadMessages() {
   msgs = [];
   for (const r of data) msgs.push(await toMessage(r));
   renderMessages();
+  // Viewing the conversation = incoming messages are "read" (blue ticks for the sender).
+  supa.rpc('mark_messages_read', { p_conversation: conv.id }).then(() => {}, () => {});
 }
 
 async function toMessage(r) {
@@ -146,7 +150,8 @@ async function toMessage(r) {
   }
   let content = null;
   if (text != null) { try { content = JSON.parse(text); } catch (_) { content = { kind: 'text', text }; } }
-  const m = { id: r.id, mine, at: new Date(r.created_at), kind: 'text', body: mine ? '[sent]' : '[unable to decrypt]' };
+  const m = { id: r.id, mine, at: new Date(r.created_at), kind: 'text', body: mine ? '[sent]' : '[unable to decrypt]',
+    delivered: !!r.delivered_at, read: !!r.read_at };
   if (content) {
     if (content.kind === 'media') {
       m.kind = 'media';
@@ -170,7 +175,14 @@ function renderMessages() {
     } else {
       el.appendChild(document.createTextNode(m.body));
     }
-    const t = document.createElement('div'); t.className = 'time'; t.textContent = fmtTime(m.at);
+    const t = document.createElement('div'); t.className = 'time';
+    const ts = document.createElement('span'); ts.textContent = fmtTime(m.at); t.appendChild(ts);
+    if (m.mine) {
+      const tick = document.createElement('span');
+      tick.className = 'tick' + (m.read ? ' read' : '');
+      tick.textContent = (m.delivered || m.read) ? '✓✓' : '✓';
+      t.appendChild(tick);
+    }
     el.appendChild(t);
     box.appendChild(el);
   }
@@ -260,6 +272,19 @@ function subscribe() {
         if (msgs.some((m) => m.id === r.id)) return;
         if (r.sender_id === me) return; // already shown optimistically
         msgs.push(await toMessage(r));
+        renderMessages();
+        // I'm looking at this chat, so their new message is read immediately.
+        supa.rpc('mark_messages_read', { p_conversation: conv.id }).then(() => {}, () => {});
+      })
+    .on('postgres_changes',
+      { event: 'UPDATE', schema: 'public', table: 'messages', filter: 'conversation_id=eq.' + conv.id },
+      (payload) => {
+        const r = payload.new;
+        const m = msgs.find((x) => x.id === r.id);
+        if (!m) return;
+        const nextDelivered = !!r.delivered_at, nextRead = !!r.read_at;
+        if (m.delivered === nextDelivered && m.read === nextRead) return;
+        m.delivered = nextDelivered; m.read = nextRead;
         renderMessages();
       })
     .subscribe();

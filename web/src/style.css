@@ -85,7 +85,9 @@ input, textarea { font: inherit; }
 .msg { max-width: 78%; padding: 8px 12px 6px; border-radius: 14px; font-size: 15px; word-break: break-word; }
 .msg.me { align-self: flex-end; background: var(--bubble-me); }
 .msg.them { align-self: flex-start; background: var(--bubble-them); }
-.msg .time { font-size: 10px; color: rgba(255,255,255,.6); margin-top: 2px; text-align: right; }
+.msg .time { font-size: 10px; color: rgba(255,255,255,.6); margin-top: 2px; text-align: right; display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
+.msg .tick { font-size: 11px; letter-spacing: -3px; color: rgba(255,255,255,.6); }
+.msg .tick.read { color: #53bdeb; }
 .composer { display: flex; gap: 8px; padding: 10px; background: var(--chat-panel); align-items: flex-end; }
 .composer textarea { flex: 1; resize: none; max-height: 120px; padding: 10px 14px; border-radius: 20px;
   border: 0; background: #1f1b2b; color: #e8e6f0; }
