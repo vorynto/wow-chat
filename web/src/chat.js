@@ -5,6 +5,7 @@ import {
 import { app, renderTodo, escapeHtml, toast, showModal, setChatOpen, LS } from './app.js';
 import { encryptMedia, uploadMedia, fetchMedia, mimeFor, isImage, isVideo } from './media.js';
 import { openVault } from './vault.js';
+import { buildPreview, previewCard, linkify, firstUrl } from './link_preview.js';
 
 let me = null;
 let conv = null; // {id, peerId, handle, peerDev}
@@ -159,6 +160,7 @@ async function toMessage(r) {
       m.body = content.caption || '';
     } else {
       m.body = content.text ?? '';
+      if (content.link) m.link = content.link;
     }
   }
   return m;
@@ -173,7 +175,10 @@ function renderMessages() {
       el.appendChild(mediaNode(m.media));
       if (m.body) { const cap = document.createElement('div'); cap.textContent = m.body; el.appendChild(cap); }
     } else {
-      el.appendChild(document.createTextNode(m.body));
+      const txt = document.createElement('div'); txt.className = 'txt';
+      linkify(txt, m.body);
+      el.appendChild(txt);
+      if (m.link) el.appendChild(previewCard(m.link));
     }
     const t = document.createElement('div'); t.className = 'time';
     const ts = document.createElement('span'); ts.textContent = fmtTime(m.at); t.appendChild(ts);
@@ -248,7 +253,19 @@ async function sendCurrent() {
   const inp = document.querySelector('#inp'); const text = inp.value.trim(); if (!text) return;
   inp.value = ''; inp.style.height = 'auto';
   if (!conv.peerDev) { toast('Can’t send yet — the other person must open the app once.'); return; }
-  const body = JSON.stringify({ kind: 'text', text });
+  const content = { kind: 'text', text };
+  // Build an Open Graph preview (embedded in the E2E payload, like mobile). Bounded so a slow
+  // site never holds the message hostage — send plain if it isn't ready in time.
+  if (firstUrl(text)) {
+    try {
+      const link = await Promise.race([
+        buildPreview(text),
+        new Promise((r) => setTimeout(() => r(null), 5000)),
+      ]);
+      if (link) content.link = link;
+    } catch (_) {}
+  }
+  const body = JSON.stringify(content);
   try {
     const envelope = await encryptFor(conv.peerId, conv.peerDev, body);
     const tenant = (await supa.rpc('current_tenant_id')).data;
@@ -257,7 +274,7 @@ async function sendCurrent() {
     }).select('id, created_at').single();
     if (error) throw error;
     cachePlain(data.id, body);
-    msgs.push({ id: data.id, mine: true, body: text, at: new Date(data.created_at) });
+    msgs.push({ id: data.id, mine: true, body: text, at: new Date(data.created_at), link: content.link });
     renderMessages();
   } catch (e) { toast('Send failed: ' + (e.message || e)); }
 }
