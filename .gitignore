@@ -23,3 +23,7 @@ android/key.properties
 .vscode/
 *.iml
 .DS_Store
+
+# web build output
+web/node_modules/
+web/dist/
