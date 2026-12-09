@@ -5,6 +5,7 @@ import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'core/backup/backup_service.dart';
 import 'core/config/app_config.dart';
 import 'core/notifications/reminder_service.dart';
+import 'core/presence/presence_service.dart';
 import 'core/storage/app_lock.dart';
 import 'core/supabase/supabase_service.dart';
 import 'features/chat/message_notifier.dart';
@@ -36,6 +37,8 @@ Future<void> main() async {
     await BackupService.instance.loadCached();
     // Watch for incoming chat messages and surface disguised To-Do notifications.
     MessageNotifier.instance.start();
+    // Track contacts' presence (last seen / came-online disguised alerts).
+    PresenceService.instance.start();
   }
 
   runApp(const ProviderScope(child: WowChatApp()));

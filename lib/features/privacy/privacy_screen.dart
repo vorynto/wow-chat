@@ -278,6 +278,16 @@ class _PrivacyScreenState extends ConsumerState<PrivacyScreen> {
                     onChanged: (v) => AppLockService.instance.setMessageAlerts(v),
                   ),
                 ),
+                ValueListenableBuilder<bool>(
+                  valueListenable: AppLockService.instance.presenceAlerts,
+                  builder: (_, on, __) => SwitchListTile(
+                    title: const Text('Online notifications'),
+                    subtitle: const Text(
+                        'Show a disguised To-Do reminder when a contact becomes active'),
+                    value: on,
+                    onChanged: (v) => AppLockService.instance.setPresenceAlerts(v),
+                  ),
+                ),
                 const _Section('Workspace'),
                 ListTile(
                   leading: const Icon(Icons.workspaces_outline),

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/presence/presence_service.dart';
 import '../../core/storage/app_lock.dart';
 import '../stealth/stealth_gate.dart';
 import '../auth/auth_gate.dart';
@@ -24,10 +25,18 @@ class _VaultShellState extends State<VaultShell> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     StealthGate.enableSecureFlag();
+    // In the messenger = online: start heartbeating our presence.
+    PresenceService.instance.beginHeartbeat();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Mark ourselves online while actively in the messenger; stop when it leaves the foreground.
+    if (state == AppLifecycleState.resumed) {
+      PresenceService.instance.beginHeartbeat();
+    } else if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
+      PresenceService.instance.endHeartbeat();
+    }
     // `paused`/`hidden` mean the vault left the foreground (app switcher, home, screen lock).
     // We deliberately skip `inactive`, which also fires for transient overlays like permission
     // dialogs and the keyboard. Screenshot protection already hides the recents thumbnail.
@@ -52,6 +61,7 @@ class _VaultShellState extends State<VaultShell> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     StealthGate.disableSecureFlag();
+    PresenceService.instance.endHeartbeat();
     super.dispose();
   }
 

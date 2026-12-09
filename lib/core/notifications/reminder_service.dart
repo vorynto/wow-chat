@@ -110,16 +110,23 @@ class ReminderService {
     'A new task is ready to be added.',
   ];
 
+  static const _presenceId = 90002; // separate id so a presence nudge doesn't collapse a msg one
+
   /// Posts a notification that looks like an ordinary To-Do reminder. Used to alert the user to
   /// a new chat message without revealing anything — tapping it just opens the To-Do app.
   /// Dismissible (can be cleared) and uses a fixed id so it never stacks.
-  Future<void> showDisguisedMessageAlert() async {
+  Future<void> showDisguisedMessageAlert() => _showDisguised(_disguisedId);
+
+  /// Same disguised To-Do look, used when a contact comes online.
+  Future<void> showDisguisedPresenceAlert() => _showDisguised(_presenceId);
+
+  Future<void> _showDisguised(int id) async {
     await init();
     if (!_ready) return;
     final body = _disguised[Random().nextInt(_disguised.length)];
     try {
       await _plugin.show(
-        _disguisedId,
+        id,
         'My Todo',
         body,
         const NotificationDetails(

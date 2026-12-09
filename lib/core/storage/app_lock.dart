@@ -12,6 +12,7 @@ class AppLockService {
 
   static const _key = 'lock_on_exit';
   static const _alertsKey = 'msg_alerts';
+  static const _presenceKey = 'presence_alerts';
   final _store = SecureStore.instance;
 
   /// Live value so the Settings switch and the vault lifecycle watcher stay in sync.
@@ -19,6 +20,9 @@ class AppLockService {
 
   /// Whether disguised To-Do notifications are shown for new chat messages. On by default.
   final messageAlerts = ValueNotifier<bool>(true);
+
+  /// Whether a disguised To-Do notification is shown when a contact comes online. On by default.
+  final presenceAlerts = ValueNotifier<bool>(true);
 
   /// Set just before an in-app action deliberately sends the app to the background (image
   /// picker, opening a received file), so returning from it doesn't trip the auto-lock. It is
@@ -57,6 +61,8 @@ class AppLockService {
     lockOnExit.value = v == null ? true : v == '1';
     final a = await _store.read(_alertsKey);
     messageAlerts.value = a == null ? true : a == '1';
+    final p = await _store.read(_presenceKey);
+    presenceAlerts.value = p == null ? true : p == '1';
   }
 
   Future<void> setLockOnExit(bool enabled) async {
@@ -67,5 +73,10 @@ class AppLockService {
   Future<void> setMessageAlerts(bool enabled) async {
     messageAlerts.value = enabled;
     await _store.write(_alertsKey, enabled ? '1' : '0');
+  }
+
+  Future<void> setPresenceAlerts(bool enabled) async {
+    presenceAlerts.value = enabled;
+    await _store.write(_presenceKey, enabled ? '1' : '0');
   }
 }

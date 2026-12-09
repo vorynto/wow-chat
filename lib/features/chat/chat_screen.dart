@@ -12,6 +12,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:emoji_picker_flutter/emoji_picker_flutter.dart';
 
 import '../../core/providers.dart';
+import '../../core/presence/presence_service.dart';
 import '../../core/storage/app_lock.dart';
 import '../calls/call_screen.dart';
 import '../calls/call_log.dart';
@@ -195,6 +196,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final h = l.hour % 12 == 0 ? 12 : l.hour % 12;
     final ap = l.hour < 12 ? 'AM' : 'PM';
     return '$h:${l.minute.toString().padLeft(2, '0')} $ap';
+  }
+
+  String _lastSeenText(DateTime ls) {
+    final now = DateTime.now();
+    final day = DateTime(ls.year, ls.month, ls.day);
+    final today = DateTime(now.year, now.month, now.day);
+    final diff = today.difference(day).inDays;
+    final time = _fmtTime(ls);
+    if (diff == 0) return 'last seen today at $time';
+    if (diff == 1) return 'last seen yesterday at $time';
+    const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+    return 'last seen ${ls.day} ${months[ls.month - 1]} at $time';
   }
 
   static String _fmtDay(DateTime d) {
@@ -797,12 +810,24 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(widget.title, overflow: TextOverflow.ellipsis),
-                    Row(mainAxisSize: MainAxisSize.min, children: [
-                      Icon(Icons.lock, size: 11, color: Colors.white.withValues(alpha: 0.7)),
-                      const SizedBox(width: 3),
-                      Text('end-to-end encrypted',
-                          style: TextStyle(fontSize: 11, color: Colors.white.withValues(alpha: 0.7))),
-                    ]),
+                    ValueListenableBuilder<int>(
+                      valueListenable: PresenceService.instance.tick,
+                      builder: (_, __, ___) {
+                        final online = PresenceService.instance.isOnline(widget.otherUserId);
+                        final ls = PresenceService.instance.lastSeenOf(widget.otherUserId);
+                        if (online) {
+                          return Row(mainAxisSize: MainAxisSize.min, children: [
+                            Container(width: 7, height: 7, decoration: const BoxDecoration(
+                                color: Color(0xFF25D366), shape: BoxShape.circle)),
+                            const SizedBox(width: 5),
+                            const Text('online', style: TextStyle(fontSize: 11, color: Colors.white70)),
+                          ]);
+                        }
+                        final text = ls != null ? _lastSeenText(ls) : 'end-to-end encrypted';
+                        return Text(text, overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 11, color: Colors.white.withValues(alpha: 0.7)));
+                      },
+                    ),
                   ],
                 ),
               ),
