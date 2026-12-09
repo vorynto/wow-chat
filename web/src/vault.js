@@ -6,7 +6,7 @@ import { fetchMedia, isImage, isVideo } from './media.js';
 const cacheObj = () => LS.get('chat.cache', {});
 function putPlain(id, b) { const c = cacheObj(); c[id] = b; LS.set('chat.cache', c); }
 
-const URL_RE = /((https?:\/\/|www\.)[^\s]+|[a-z0-9][a-z0-9.-]*\.[a-z]{2,}(?:\/[^\s]*)?)/gi;
+const URL_RE = /((https?:\/\/|www\.)[^\s]+|(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?:\/[^\s]*)?)/gi;
 
 export async function openVault(me, onBack) {
   const root = document.createElement('div'); root.className = 'chat';

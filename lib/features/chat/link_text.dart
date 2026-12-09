@@ -21,9 +21,10 @@ class LinkText extends StatefulWidget {
 class _LinkTextState extends State<LinkText> {
   final _recognizers = <TapGestureRecognizer>[];
 
-  // http(s)://… , www.… , or a bare domain.tld[/path]. Kept deliberately simple and safe.
+  // http(s)://… , www.… , or a bare domain.tld[/path]. Labels must be non-empty, so runs of dots
+  // inside a sentence ("wait...what") are NOT mistaken for a link.
   static final _urlRe = RegExp(
-    r'((https?:\/\/|www\.)[^\s]+|[a-z0-9][a-z0-9.-]*\.[a-z]{2,}(?:\/[^\s]*)?)',
+    r'((https?:\/\/|www\.)[^\s]+|(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?:\/[^\s]*)?)',
     caseSensitive: false,
   );
 

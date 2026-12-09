@@ -1,7 +1,7 @@
 import { supa } from './supa.js';
 
 // Matches the mobile app's URL detector.
-const URL_RE = /((https?:\/\/|www\.)[^\s]+|[a-z0-9][a-z0-9.-]*\.[a-z]{2,}(?:\/[^\s]*)?)/i;
+const URL_RE = /((https?:\/\/|www\.)[^\s]+|(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?:\/[^\s]*)?)/i;
 const URL_RE_G = new RegExp(URL_RE.source, 'gi');
 
 export function firstUrl(text) {

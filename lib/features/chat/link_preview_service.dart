@@ -11,7 +11,7 @@ import 'message_content.dart';
 /// best-effort: any failure returns null and the message is sent as a plain link.
 class LinkPreviewService {
   static final _urlReg = RegExp(
-    r'((https?:\/\/|www\.)[^\s]+|[a-z0-9][a-z0-9.-]*\.[a-z]{2,}(?:\/[^\s]*)?)',
+    r'((https?:\/\/|www\.)[^\s]+|(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?:\/[^\s]*)?)',
     caseSensitive: false,
   );
 

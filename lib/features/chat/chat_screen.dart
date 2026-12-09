@@ -56,15 +56,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   bool _showEmoji = false;
   ReplyRef? _replyTo;
   final _scroll = ScrollController();
+  final _inputFocus = FocusNode();
   int _lastCount = 0;
+  bool _didInitialScroll = false;
+  String? _firstUnreadId; // oldest unread incoming message at open (for the "unread" divider)
+  String? _highlightId; // message briefly highlighted after tapping a reply quote
+  final _msgKeys = <String, GlobalKey>{}; // per-message keys so we can scroll to one
+  static const _kUnreadMarker = '__unread_divider__';
   late final Stream<List<ChatMessage>> _messages;
   late final Stream<List<CallLog>> _callLogs;
   bool _readReceipts = false;
   bool _marking = false;
   final _vaultDone = <String>{}; // message ids already mirrored into the vault
 
+  // http(s)://… , www.… , or a bare domain.tld[/path]. Labels must be non-empty, so runs of dots
+  // inside a sentence ("wait...what") are NOT mistaken for a link.
   static final _urlReg = RegExp(
-    r'((https?:\/\/|www\.)[^\s]+|[a-z0-9][a-z0-9.-]*\.[a-z]{2,}(?:\/[^\s]*)?)',
+    r'((https?:\/\/|www\.)[^\s]+|(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?:\/[^\s]*)?)',
     caseSensitive: false,
   );
 
@@ -166,15 +174,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       MessageNotifier.instance.activeConversationId = null;
     }
     _scroll.dispose();
+    _inputFocus.dispose();
     _input.dispose();
     super.dispose();
   }
 
   void _scrollToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scroll.hasClients) {
-        _scroll.jumpTo(_scroll.position.maxScrollExtent);
-      }
+      if (!_scroll.hasClients) return;
+      _scroll.jumpTo(_scroll.position.maxScrollExtent);
+      // Run again next frame: media/link cards can grow the list after the first jump.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_scroll.hasClients) _scroll.jumpTo(_scroll.position.maxScrollExtent);
+      });
     });
   }
 
@@ -206,6 +218,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           ),
           child: Text(_fmtDay(day),
               style: const TextStyle(fontSize: 11, color: Colors.white70, fontWeight: FontWeight.w600)),
+        ),
+      );
+
+  Widget _unreadDivider() => Container(
+        margin: const EdgeInsets.symmetric(vertical: 8),
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        color: Colors.tealAccent.withValues(alpha: 0.12),
+        child: const Center(
+          child: Text('Unread messages',
+              style: TextStyle(fontSize: 11, color: Colors.tealAccent, fontWeight: FontWeight.w600)),
         ),
       );
 
@@ -256,7 +278,44 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   void _setReply(ChatMessage m) {
     final preview = m.content?.previewText() ?? (m.text ?? '');
-    setState(() => _replyTo = ReplyRef(id: m.id, preview: preview, sender: m.senderId));
+    setState(() {
+      _replyTo = ReplyRef(id: m.id, preview: preview, sender: m.senderId);
+      _showEmoji = false; // make room for the keyboard
+    });
+    // Open the keyboard automatically so you can type the reply right away.
+    _inputFocus.requestFocus();
+  }
+
+  /// Scroll to a message (tapping a reply quote) and flash it so the original is easy to find.
+  void _scrollToMessage(String id) {
+    final ctx = _msgKeys[id]?.currentContext;
+    if (ctx == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Original message isn’t loaded here'), duration: Duration(seconds: 1)));
+      return;
+    }
+    Scrollable.ensureVisible(ctx,
+        alignment: 0.3, duration: const Duration(milliseconds: 300), curve: Curves.easeInOut);
+    setState(() => _highlightId = id);
+    Future.delayed(const Duration(milliseconds: 1600), () {
+      if (mounted && _highlightId == id) setState(() => _highlightId = null);
+    });
+  }
+
+  /// Initial positioning when the chat opens: land on the first unread message (WhatsApp-style),
+  /// or at the very bottom when everything is already read.
+  void _initialScroll() {
+    if (!_scroll.hasClients) return;
+    _scroll.jumpTo(_scroll.position.maxScrollExtent);
+    final fu = _firstUnreadId;
+    if (fu != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final ctx = _msgKeys[fu]?.currentContext;
+        if (ctx != null) {
+          Scrollable.ensureVisible(ctx, alignment: 0.12, duration: const Duration(milliseconds: 250));
+        }
+      });
+    }
   }
 
   void _clearReply() => setState(() => _replyTo = null);
@@ -554,19 +613,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   // ───────────────────────── rendering ─────────────────────────
   Widget _replyQuote(ReplyRef r, String? me) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 6),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.25),
-        border: const Border(left: BorderSide(color: Colors.tealAccent, width: 3)),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Text(
-        '${r.sender == me ? 'You' : widget.title}: ${r.preview}',
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-        style: const TextStyle(fontSize: 12, color: Colors.white70),
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => _scrollToMessage(r.id), // tap the quote → jump to the original message
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.25),
+          border: const Border(left: BorderSide(color: Colors.tealAccent, width: 3)),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Text(
+          '${r.sender == me ? 'You' : widget.title}: ${r.preview}',
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 12, color: Colors.white70),
+        ),
       ),
     );
   }
@@ -772,17 +835,36 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     final events = <dynamic>[...msgs, ...calls]
                       ..sort((a, b) => _tsOf(a).compareTo(_tsOf(b)));
 
-                    // Interleave day separators.
-                    final items = <Object>[]; // DateTime=header, ChatMessage=bubble, CallLog=call
+                    // On first open, find the oldest unread incoming message — that's where we land,
+                    // and where the "Unread messages" divider goes.
+                    if (!_didInitialScroll && _firstUnreadId == null) {
+                      for (final mm in msgs) {
+                        if (mm.senderId != me && mm.readAt == null) { _firstUnreadId = mm.id; break; }
+                      }
+                    }
+
+                    // Interleave day separators (and the unread divider).
+                    final items = <Object>[]; // DateTime=header, String=unread divider, ChatMessage, CallLog
                     DateTime? lastDay;
                     for (final e in events) {
                       final d = _tsOf(e).toLocal();
                       final day = DateTime(d.year, d.month, d.day);
                       if (lastDay == null || day != lastDay) { items.add(day); lastDay = day; }
+                      if (e is ChatMessage && e.id == _firstUnreadId) items.add(_kUnreadMarker);
                       items.add(e as Object);
                     }
-                    // Auto-scroll to the newest item when the list grows.
-                    if (events.length != _lastCount) { _lastCount = events.length; _scrollToBottom(); }
+                    // Position the view: first open → first unread (or bottom); later growth → bottom.
+                    // Wait for the first non-empty snapshot so an initial empty emit can't consume it.
+                    if (!_didInitialScroll) {
+                      if (events.isNotEmpty) {
+                        _didInitialScroll = true;
+                        _lastCount = events.length;
+                        WidgetsBinding.instance.addPostFrameCallback((_) => _initialScroll());
+                      }
+                    } else if (events.length != _lastCount) {
+                      _lastCount = events.length;
+                      _scrollToBottom();
+                    }
                     // Acknowledge the other side's messages now that they're on screen.
                     _ackIncoming(msgs, me);
                     // Mirror shared media/links into the private vault.
@@ -795,11 +877,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                       itemBuilder: (_, i) {
                         final item = items[i];
                         if (item is DateTime) return _dayChip(item);
+                        if (item is String) return _unreadDivider();
                         if (item is CallLog) return _callEventRow(item, me);
                         final m = item as ChatMessage;
                     final mine = m.senderId == me;
                     final bubbleless = stickerIsBubbleless && (m.content?.isSticker ?? false);
-                    return Dismissible(
+                    final msgKey = _msgKeys.putIfAbsent(m.id, () => GlobalKey());
+                    return AnimatedContainer(
+                      key: msgKey,
+                      duration: const Duration(milliseconds: 300),
+                      color: _highlightId == m.id
+                          ? Colors.tealAccent.withValues(alpha: 0.18)
+                          : Colors.transparent,
+                      child: Dismissible(
                       key: ValueKey('sw_${m.id}'),
                       direction: DismissDirection.startToEnd,
                       dismissThresholds: const {DismissDirection.startToEnd: 0.28},
@@ -850,6 +940,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                         ),
                       ),
                       ),
+                    ),
                     );
                       },
                     );
@@ -900,6 +991,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                               constraints: const BoxConstraints(minHeight: 24, maxHeight: 140),
                               child: TextField(
                                 controller: _input,
+                                focusNode: _inputFocus,
                                 minLines: 1,
                                 maxLines: 8,
                                 keyboardType: TextInputType.multiline,
@@ -947,11 +1039,26 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             ),
           ),
           if (_showEmoji)
-            SizedBox(
-              height: 256,
-              child: EmojiPicker(
-                textEditingController: _input,
-                config: const Config(
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // Down-arrow to close the emoji sheet and drop back to the chat after picking.
+                Container(
+                  color: Colors.black,
+                  height: 36,
+                  alignment: Alignment.centerRight,
+                  child: IconButton(
+                    padding: EdgeInsets.zero,
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.keyboard_arrow_down, color: Colors.white70),
+                    onPressed: () => setState(() => _showEmoji = false),
+                  ),
+                ),
+                SizedBox(
+                  height: 256,
+                  child: EmojiPicker(
+                    textEditingController: _input,
+                    config: const Config(
                   height: 256,
                   emojiViewConfig: EmojiViewConfig(backgroundColor: Colors.black),
                   categoryViewConfig: CategoryViewConfig(
@@ -962,7 +1069,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   bottomActionBarConfig: BottomActionBarConfig(backgroundColor: Colors.black),
                   searchViewConfig: SearchViewConfig(backgroundColor: Colors.black),
                 ),
-              ),
+                  ),
+                ),
+              ],
             ),
         ],
       ),
