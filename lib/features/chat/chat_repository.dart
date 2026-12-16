@@ -249,9 +249,44 @@ class ChatRepository {
     return out;
   }
 
-  /// Live stream of messages for a conversation (Supabase Realtime), decrypted locally.
-  /// The sender's own messages are shown from the cleartext we already have (not re-decrypted).
+  /// Live stream of messages for a conversation, decrypted locally, that heals itself.
+  ///
+  /// Realtime can drop or error (socket reset, auth-token refresh, a transient crypto/DB
+  /// hiccup). The underlying [_watchMessagesRaw] stream would then terminate with an error and
+  /// stay dead, blanking the chat. Here we transparently re-subscribe with exponential backoff
+  /// and only give up — propagating the error so the UI can show a manual "Retry" — after
+  /// several consecutive failures. Any successful emission resets the backoff.
   Stream<List<ChatMessage>> watchMessages({
+    required String conversationId,
+    required String otherUserId,
+    required String otherDeviceId,
+  }) async* {
+    var backoff = const Duration(seconds: 1);
+    const maxBackoff = Duration(seconds: 20);
+    var failures = 0;
+    while (true) {
+      try {
+        await for (final v in _watchMessagesRaw(
+          conversationId: conversationId,
+          otherUserId: otherUserId,
+          otherDeviceId: otherDeviceId,
+        )) {
+          failures = 0;
+          backoff = const Duration(seconds: 1);
+          yield v;
+        }
+        return; // normal completion — nothing more to stream
+      } catch (_) {
+        failures++;
+        if (failures > 6) rethrow; // persistent failure — let the chat surface it + Retry
+        await Future<void>.delayed(backoff);
+        final next = backoff * 2;
+        backoff = next > maxBackoff ? maxBackoff : next;
+      }
+    }
+  }
+
+  Stream<List<ChatMessage>> _watchMessagesRaw({
     required String conversationId,
     required String otherUserId,
     required String otherDeviceId,
