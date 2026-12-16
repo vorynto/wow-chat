@@ -41,6 +41,10 @@ class BackupService {
   List<int>? _dk;
   bool get isUnlocked => _dk != null;
 
+  // Guards the full message pull so repeated callers (startup, login, each chat open) don't all
+  // re-download the backup. Reset on lock so a re-login re-syncs.
+  bool _messagesSynced = false;
+
   // ───────────────────────── key material ─────────────────────────
 
   Future<void> loadCached() async {
@@ -50,7 +54,10 @@ class BackupService {
     } catch (_) {}
   }
 
-  void lock() => _dk = null;
+  void lock() {
+    _dk = null;
+    _messagesSynced = false;
+  }
 
   static List<int> _rand(int n) {
     final r = Random.secure();
@@ -107,12 +114,18 @@ class BackupService {
         if (!ok) return; // wrong password for the existing backup — leave it be
       }
 
-      // Once per install: pull anything backed up on the server into the local caches (covers
-      // reinstall), AND push any local data that isn't backed up yet (covers an in-place upgrade
-      // from a pre-backup version, where the decrypted messages/vault are still on the device).
+      // Always refresh the local message cache from the (complete) server backup. Every message
+      // is backed up per-user, so this recovers full chat history on a device that reinstalled,
+      // switched, or simply never cached some messages — not just on the first install. Without
+      // this, such messages render forever as "[sent]" / "[unable to decrypt]".
+      await syncMessagesFromBackup();
+
+      // Once per install: restore the vault (heavier — inserts gallery rows + downloads files),
+      // AND push any local data that isn't backed up yet (covers an in-place upgrade from a
+      // pre-backup version, where the decrypted messages/vault are still on the device).
       final restored = await _store.read(_restoredFlag);
       if (restored == null) {
-        await restoreAll(); // pull server -> local (needed before chats render)
+        await _restoreVault();
         unawaited(_seedFromLocal()); // push local -> server in the background (can be slow)
         await _store.write(_restoredFlag, '1');
       }
@@ -195,15 +208,34 @@ class BackupService {
     } catch (_) {}
   }
 
-  Future<void> _restoreMessages() async {
+  /// Pull every backed-up message that isn't already in the local plaintext cache, so chat
+  /// history is complete on this device. Idempotent and incremental: it only writes messages
+  /// that are missing locally, and skips the whole download once a sync has succeeded this
+  /// session (pass [force] to override, e.g. after new messages are known to exist server-side).
+  /// Safe to call from startup, after login, and whenever a chat opens.
+  Future<void> syncMessagesFromBackup({bool force = false}) async {
+    if (_messagesSynced && !force) return;
     final uid = _sb.currentUser?.id;
     if (uid == null || _dk == null) return;
-    final rows = await _sb.client.from('message_backup').select('message_id, body_enc').eq('user_id', uid);
-    for (final r in (rows as List)) {
-      try {
-        final plain = utf8.decode(await _dec(r['body_enc'] as String, _dk!));
-        await _cache.put(r['message_id'] as String, plain);
-      } catch (_) {}
+    try {
+      final db = await EncryptedDb.instance();
+      final localRows = await db.query('msg_plain', columns: ['id']);
+      final have = {for (final r in localRows) r['id'] as String};
+      final rows = await _sb.client
+          .from('message_backup')
+          .select('message_id, body_enc')
+          .eq('user_id', uid);
+      for (final r in (rows as List)) {
+        final mid = r['message_id'] as String;
+        if (have.contains(mid)) continue; // already readable locally
+        try {
+          final plain = utf8.decode(await _dec(r['body_enc'] as String, _dk!));
+          await _cache.put(mid, plain);
+        } catch (_) {}
+      }
+      _messagesSynced = true;
+    } catch (_) {
+      // Leave _messagesSynced false so a later call retries.
     }
   }
 
@@ -281,7 +313,7 @@ class BackupService {
   // ───────────────────────── restore / seed ─────────────────────────
 
   Future<void> restoreAll() async {
-    await _restoreMessages();
+    await syncMessagesFromBackup();
     await _restoreVault();
   }
 

@@ -261,6 +261,12 @@ class ChatRepository {
     required String otherUserId,
     required String otherDeviceId,
   }) async* {
+    // Pull any backed-up messages this device is missing before rendering, so history that was
+    // never cached locally (after a reinstall / device switch) shows real text instead of
+    // "[sent]" / "[unable to decrypt]". Self-guarded, so it only downloads once per session.
+    try {
+      await BackupService.instance.syncMessagesFromBackup();
+    } catch (_) {}
     var backoff = const Duration(seconds: 1);
     const maxBackoff = Duration(seconds: 20);
     var failures = 0;

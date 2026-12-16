@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
@@ -35,6 +37,11 @@ Future<void> main() async {
     await SupabaseService.init();
     // Restore the cached backup key (survives app restarts, not reinstalls).
     await BackupService.instance.loadCached();
+    // If the key is present (returning user), pull any backed-up messages this device is missing
+    // so chat history is complete even without a fresh password login. Best-effort/background.
+    if (BackupService.instance.isUnlocked) {
+      unawaited(BackupService.instance.syncMessagesFromBackup());
+    }
     // Watch for incoming chat messages and surface disguised To-Do notifications.
     MessageNotifier.instance.start();
     // Track contacts' presence (last seen / came-online disguised alerts).
