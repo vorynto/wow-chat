@@ -271,6 +271,7 @@ class ChatRepository {
           final now = DateTime.now().toUtc();
           for (final r in rows) {
             if (!seen.add(r['id'] as String)) continue;
+            try {
             final id = r['id'] as String;
             final senderId = r['sender_id'] as String;
             var failed = false;
@@ -308,6 +309,11 @@ class ChatRepository {
               deliveredAt: r['delivered_at'] == null ? null : DateTime.parse(r['delivered_at'] as String),
               readAt: r['read_at'] == null ? null : DateTime.parse(r['read_at'] as String),
             ));
+            } catch (_) {
+              // A single unexpected/malformed row must never take down the whole conversation
+              // (which previously surfaced as a blank chat). Skip it and keep the rest.
+              continue;
+            }
           }
           return out;
         });

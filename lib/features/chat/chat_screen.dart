@@ -64,7 +64,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   String? _highlightId; // message briefly highlighted after tapping a reply quote
   final _msgKeys = <String, GlobalKey>{}; // per-message keys so we can scroll to one
   static const _kUnreadMarker = '__unread_divider__';
-  late final Stream<List<ChatMessage>> _messages;
+  late Stream<List<ChatMessage>> _messages;
   late final Stream<List<CallLog>> _callLogs;
   bool _readReceipts = false;
   bool _marking = false;
@@ -128,11 +128,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     super.initState();
     // Create the streams ONCE. Building them inside build() would resubscribe to Realtime on
     // every setState (e.g. the send spinner), which briefly double-shows a just-sent message.
-    _messages = ref.read(chatRepositoryProvider).watchMessages(
-          conversationId: widget.conversationId,
-          otherUserId: widget.otherUserId,
-          otherDeviceId: widget.otherDeviceId,
-        );
+    _subscribeMessages();
     _callLogs = ref.read(callLogRepositoryProvider).watchForConversation(widget.conversationId);
     // Suppress disguised message alerts for the chat we're actively viewing.
     MessageNotifier.instance.activeConversationId = widget.conversationId;
@@ -140,6 +136,52 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     ref.read(privacyRepositoryProvider).load().then((s) {
       if (mounted) setState(() => _readReceipts = s.readReceipts);
     });
+  }
+
+  /// (Re)subscribe to the live message stream. Realtime can error or drop (socket reset, token
+  /// refresh, a transient crypto/DB hiccup); a single stream is created in initState and never
+  /// recovers on its own, which would leave the chat blank. Calling this inside setState hands
+  /// the StreamBuilder a fresh stream so "Retry" actually reconnects.
+  void _subscribeMessages() {
+    _messages = ref.read(chatRepositoryProvider).watchMessages(
+          conversationId: widget.conversationId,
+          otherUserId: widget.otherUserId,
+          otherDeviceId: widget.otherDeviceId,
+        );
+  }
+
+  /// Shown when the message stream errors instead of silently rendering an empty chat (which
+  /// looked to users like their messages had vanished). Surfaces the real cause and lets them
+  /// reconnect without leaving the screen.
+  Widget _streamError(Object? error) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.cloud_off, size: 40, color: Colors.grey),
+            const SizedBox(height: 12),
+            const Text(
+              "Couldn't load this chat",
+              style: TextStyle(fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '$error',
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 12, color: Colors.grey),
+            ),
+            const SizedBox(height: 16),
+            FilledButton.tonalIcon(
+              onPressed: () => setState(_subscribeMessages),
+              icon: const Icon(Icons.refresh),
+              label: const Text('Retry'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   /// When the other side's messages are on screen, acknowledge them: read (blue) if our
@@ -851,6 +893,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             child: StreamBuilder<List<ChatMessage>>(
               stream: _messages,
               builder: (context, snap) {
+                // Don't swallow stream errors into an empty list — that rendered a blank chat
+                // with no explanation. Show the cause and a Retry that re-subscribes.
+                if (snap.hasError) return _streamError(snap.error);
                 final msgs = snap.data ?? const <ChatMessage>[];
                 return StreamBuilder<List<CallLog>>(
                   stream: _callLogs,
