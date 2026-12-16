@@ -95,7 +95,7 @@ Future<void> showUserAvatar(
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(16),
                     child: bytes != null
-                        ? Image.memory(bytes, fit: BoxFit.cover)
+                        ? Image.memory(bytes, fit: BoxFit.cover, filterQuality: FilterQuality.high)
                         : Container(
                             color: Theme.of(ctx).colorScheme.primary.withValues(alpha: 0.25),
                             alignment: Alignment.center,

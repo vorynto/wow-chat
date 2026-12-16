@@ -6,7 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../core/supabase/supabase_service.dart';
 
-/// Reads and writes profile pictures. A picture is a small (≤256px) PNG stored as base64 on
+/// Reads and writes profile pictures. A picture is a small (≤640px) PNG stored as base64 on
 /// the user's `profiles` row, so same-tenant contacts can see it (profiles_read RLS) without a
 /// separate storage bucket. Own-avatar changes go through the `set_avatar` SECURITY DEFINER
 /// RPC so they work regardless of the active workspace.
@@ -22,8 +22,9 @@ class ProfileRepository {
   String? get _uid => _supabase.currentUser?.id;
 
   /// Downscale picked image bytes to a square-ish PNG no wider than [maxW] using only dart:ui
-  /// (no extra dependency), returning the base64 string ready to store.
-  static Future<String> encodeAvatar(Uint8List raw, {int maxW = 256}) async {
+  /// (no extra dependency), returning the base64 string ready to store. 640px keeps the full-
+  /// screen "tap to expand" view crisp while staying small enough to inline on the profiles row.
+  static Future<String> encodeAvatar(Uint8List raw, {int maxW = 640}) async {
     final codec = await ui.instantiateImageCodec(raw, targetWidth: maxW);
     final frame = await codec.getNextFrame();
     final data = await frame.image.toByteData(format: ui.ImageByteFormat.png);

@@ -866,8 +866,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                           ]);
                         }
                         final text = ls != null ? _lastSeenText(ls) : 'end-to-end encrypted';
-                        return Text(text, overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 11, color: Colors.white.withValues(alpha: 0.7)));
+                        return SizedBox(
+                          height: 15,
+                          child: _MarqueeText(
+                            text,
+                            style: TextStyle(
+                                fontSize: 11, color: Colors.white.withValues(alpha: 0.7)),
+                          ),
+                        );
                       },
                     ),
                   ],
@@ -1222,6 +1228,74 @@ class _ChatMediaViewerState extends State<_ChatMediaViewer> {
                     ? const CircularProgressIndicator()
                     : InteractiveViewer(child: Image.memory(_imageBytes!))),
       ),
+    );
+  }
+}
+
+/// A single-line label that auto-scrolls horizontally (left-ward, revealing the end) when its
+/// text is too wide to fit — so a long "last seen …" line is fully readable instead of being
+/// clipped next to the call buttons. Stays still when the text already fits.
+class _MarqueeText extends StatefulWidget {
+  const _MarqueeText(this.text, {required this.style});
+  final String text;
+  final TextStyle style;
+
+  @override
+  State<_MarqueeText> createState() => _MarqueeTextState();
+}
+
+class _MarqueeTextState extends State<_MarqueeText> with SingleTickerProviderStateMixin {
+  final _sc = ScrollController();
+  late final AnimationController _ac;
+
+  @override
+  void initState() {
+    super.initState();
+    _ac = AnimationController(vsync: this, duration: const Duration(seconds: 7))
+      ..addListener(_tick)
+      ..repeat();
+  }
+
+  void _tick() {
+    if (!_sc.hasClients) return;
+    final max = _sc.position.maxScrollExtent;
+    if (max <= 0) return; // text fits — nothing to scroll
+    // Hold at each end (~18% of the cycle) so the start and end are readable, scroll linearly
+    // between. One continuous cycle per repeat of the controller.
+    const hold = 0.18;
+    final v = _ac.value;
+    double frac;
+    if (v < hold) {
+      frac = 0;
+    } else if (v > 1 - hold) {
+      frac = 1;
+    } else {
+      frac = (v - hold) / (1 - 2 * hold);
+    }
+    _sc.jumpTo(max * frac.clamp(0.0, 1.0));
+  }
+
+  @override
+  void didUpdateWidget(_MarqueeText old) {
+    super.didUpdateWidget(old);
+    // New text (e.g. the minute ticked over) — restart from the left.
+    if (old.text != widget.text && _sc.hasClients) _sc.jumpTo(0);
+  }
+
+  @override
+  void dispose() {
+    _ac.dispose();
+    _sc.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      controller: _sc,
+      scrollDirection: Axis.horizontal,
+      physics: const NeverScrollableScrollPhysics(),
+      child: Text(widget.text, maxLines: 1, softWrap: false, style: widget.style),
     );
   }
 }

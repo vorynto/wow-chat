@@ -266,12 +266,16 @@ class ChatRepository {
     required String otherUserId,
     required String otherDeviceId,
   }) async* {
-    // Pull any backed-up messages this device is missing before rendering, so history that was
-    // never cached locally (after a reinstall / device switch) shows real text instead of
-    // "[sent]" / "[unable to decrypt]". Self-guarded, so it only downloads once per session.
+    // Warm the in-memory plaintext cache once (fast, local) so the per-message reads below never
+    // hit the database while streaming — this is the main chat-speed win.
     try {
-      await BackupService.instance.syncMessagesFromBackup();
+      await _cache.preloadAll();
     } catch (_) {}
+    // Pull any backed-up messages this device is missing (reinstall / device switch) so history
+    // shows real text instead of "[sent]" / "[unable to decrypt]". Run it in the BACKGROUND so
+    // opening a chat isn't blocked on a network round-trip; synced text appears on a later emit.
+    // ignore: unawaited_futures
+    BackupService.instance.syncMessagesFromBackup();
     var backoff = const Duration(seconds: 1);
     const maxBackoff = Duration(seconds: 20);
     var failures = 0;
