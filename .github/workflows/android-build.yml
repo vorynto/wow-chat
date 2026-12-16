@@ -123,9 +123,17 @@ jobs:
         run: flutter analyze || true
 
       # NOTE: the anon key is a publishable, RLS-protected key meant to ship in the client.
+      # IMPORTANT: bump the Android versionCode on every build (via --build-number). The pubspec
+      # pins "+1", so without this every APK had versionCode 1 — Android can't see a same-code
+      # APK as an update, so sideloading forces an UNINSTALL+reinstall, which wipes app data
+      # (the Keystore secrets + encrypted DB) and mints a brand-new E2E identity each time. That
+      # permanently breaks message delivery/decryption. A monotonically increasing run number
+      # makes each APK a proper in-place UPDATE that keeps the user's keys and chats.
       - name: Build debug APK
         run: |
           flutter build apk --debug \
+            --build-number=${{ github.run_number }} \
+            --build-name=1.0.${{ github.run_number }} \
             --dart-define=SUPABASE_URL=https://jupaugtyoayyakoqfpqj.supabase.co \
             --dart-define=SUPABASE_ANON_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imp1cGF1Z3R5b2F5eWFrb3FmcHFqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU4NDgxMDIsImV4cCI6MjExMTQyNDEwMn0.o9QfdqdduTZkcR7RWwXPwABfBcE61o0r7Eej74czJYA \
             --dart-define=ACCESS_CODE=4729
@@ -144,6 +152,8 @@ jobs:
       - name: Build release APKs (split per ABI)
         run: |
           flutter build apk --release --split-per-abi \
+            --build-number=${{ github.run_number }} \
+            --build-name=1.0.${{ github.run_number }} \
             --dart-define=SUPABASE_URL=https://jupaugtyoayyakoqfpqj.supabase.co \
             --dart-define=SUPABASE_ANON_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imp1cGF1Z3R5b2F5eWFrb3FmcHFqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU4NDgxMDIsImV4cCI6MjExMTQyNDEwMn0.o9QfdqdduTZkcR7RWwXPwABfBcE61o0r7Eej74czJYA \
             --dart-define=ACCESS_CODE=4729

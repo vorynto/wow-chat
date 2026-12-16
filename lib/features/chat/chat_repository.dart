@@ -128,7 +128,12 @@ class ChatRepository {
     final tenantId = await _supabase.currentTenantId();
 
     final body = content.encode();
-    final address = await _crypto.sessions.ensureSession(otherUserId, otherDeviceId);
+    // Always target the recipient's CURRENT primary device. The chat screen captured a device id
+    // when it opened; if the peer reinstalled since then, that id is stale and the message would
+    // be encrypted to a device they no longer have (so it could never be decrypted). Re-resolving
+    // here sends to their latest device instead.
+    final currentDevice = await primaryDeviceId(otherUserId) ?? otherDeviceId;
+    final address = await _crypto.sessions.ensureSession(otherUserId, currentDevice);
     final envelope = await _crypto.e2e.encryptText(address, body);
 
     final inserted = await _db.from('messages').insert({
