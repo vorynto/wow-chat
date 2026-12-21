@@ -1,6 +1,7 @@
 import { supa } from './supa.js';
 import { store as signalStore } from './signal.js';
 import { enterChat } from './chat.js';
+import { unlockBackup, ensureBackupIdentity, syncMessagesFromBackup, loadCachedDk, lockBackup } from './backup.js';
 
 // ───────────────────────── local state ─────────────────────────
 const LS = {
@@ -127,6 +128,7 @@ function openSetup() {
 async function doPanicWipe() {
   try { await supa.auth.signOut(); } catch (_) {}
   signalStore.wipe();
+  lockBackup();
   ['vault.salt','vault.hash','panic.salt','panic.hash','todo.name','chat.cache'].forEach(LS.del);
   renderTodo(); // silently behaves like a cancelled add
 }
@@ -147,7 +149,25 @@ function escapeHtml(s) { return (s || '').replace(/[&<>"']/g, (c) => ({ '&': '&a
 async function openChat() {
   const { data } = await supa.auth.getSession();
   if (!data.session) { openAuth(); return; }
+  // Returning session (already signed in): no password in hand, so reuse the DK
+  // cached from the last password login to restore any history not yet local.
+  if (loadCachedDk()) { try { await syncMessagesFromBackup(); } catch (_) {} }
   await enterChat();
+}
+
+// Recover chat history encrypted for another device (e.g. the user's phone) from
+// the password-protected cloud backup. Best-effort: never blocks entering chat.
+// `create` = allow creating a fresh backup identity (used right after sign-up).
+async function restoreBackup(password, create = false) {
+  try {
+    const status = create ? await ensureBackupIdentity(password) : await unlockBackup(password);
+    if (status === 'ok' || status === 'created') {
+      const n = await syncMessagesFromBackup();
+      if (n > 0) toast(`Restored ${n} message${n === 1 ? '' : 's'}.`);
+    } else if (status === 'badpass') {
+      toast('Couldn’t restore chat history (backup password mismatch).');
+    }
+  } catch (_) {}
 }
 
 function openAuth(mode = 'login') {
@@ -182,10 +202,12 @@ function wireAuth(root, mode) {
     root.querySelector('#go').onclick = async () => {
       if (!em() || !pw()) return err('Enter your email and password.');
       root.querySelector('#go').disabled = true;
-      const { error } = await supa.auth.signInWithPassword({ email: em(), password: pw() });
+      const password = pw();
+      const { error } = await supa.auth.signInWithPassword({ email: em(), password });
       root.querySelector('#go').disabled = false;
       if (error) return err(humanize(error.message));
       root.closest('.scrim').remove();
+      await restoreBackup(password);
       await enterChat();
     };
   } else {
@@ -205,6 +227,7 @@ function wireAuth(root, mode) {
       if (error) return err(humanize(error.message));
       root.closest('.scrim').remove();
       await onboardIfNeeded();
+      await restoreBackup(p, true);
       await enterChat();
     };
   }

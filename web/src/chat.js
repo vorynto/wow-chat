@@ -2,6 +2,7 @@ import { supa } from './supa.js';
 import {
   ensureRegistered, peerDevice, encryptFor, decryptFrom,
 } from './signal.js';
+import { syncMessagesFromBackup, backupMessage } from './backup.js';
 import { app, renderTodo, escapeHtml, toast, showModal, setChatOpen, LS } from './app.js';
 import { encryptMedia, uploadMedia, fetchMedia, mimeFor, isImage, isVideo } from './media.js';
 import { openVault } from './vault.js';
@@ -18,6 +19,9 @@ export async function enterChat() {
   const { data: { user } } = await supa.auth.getUser();
   me = user?.id;
   try { await ensureRegistered(); } catch (e) { /* keys best-effort */ }
+  // Fill in any history this browser can't decrypt itself (it's a new Signal
+  // device) from the shared cloud backup. Idempotent; no-op if not unlocked.
+  try { await syncMessagesFromBackup(); } catch (_) {}
   renderConversations();
 }
 
@@ -25,6 +29,11 @@ export function leaveChatToTodo() {
   setChatOpen(false);
   if (channel) { try { supa.removeChannel(channel); } catch (_) {} channel = null; }
   conv = null;
+  // Tear down the full-screen chat overlay (and any open modal) so the To-Do
+  // cover is actually shown — the overlay lives on <body>, above #app, so just
+  // re-rendering #app underneath would leave the chat visible. This is what
+  // makes the privacy snap-back (tab hidden / app switch) and the back button work.
+  document.querySelectorAll('.chat, .scrim').forEach((n) => n.remove());
   renderTodo();
 }
 
@@ -146,8 +155,11 @@ async function toMessage(r) {
   const mine = r.sender_id === me;
   let text = plainCache()[r.id];
   if (text == null && !mine) {
-    try { text = await decryptFrom(conv.peerId, conv.peerDev, r.body_enc); cachePlain(r.id, text); }
-    catch (_) { text = null; }
+    try {
+      text = await decryptFrom(conv.peerId, conv.peerDev, r.body_enc);
+      cachePlain(r.id, text);
+      backupMessage(r.id, text); // so this received message survives on any device
+    } catch (_) { text = null; }
   }
   let content = null;
   if (text != null) { try { content = JSON.parse(text); } catch (_) { content = { kind: 'text', text }; } }
@@ -242,6 +254,7 @@ async function sendFile(file) {
     }).select('id, created_at, media_path').single();
     if (error) throw error;
     cachePlain(data.id, body);
+    backupMessage(data.id, body);
     msgs.push({ id: data.id, mine: true, kind: 'media', at: new Date(data.created_at), body: '',
       media: { path, key: keymat, name: file.name, type } });
     renderMessages();
@@ -274,6 +287,7 @@ async function sendCurrent() {
     }).select('id, created_at').single();
     if (error) throw error;
     cachePlain(data.id, body);
+    backupMessage(data.id, body);
     msgs.push({ id: data.id, mine: true, body: text, at: new Date(data.created_at), link: content.link });
     renderMessages();
   } catch (e) { toast('Send failed: ' + (e.message || e)); }
