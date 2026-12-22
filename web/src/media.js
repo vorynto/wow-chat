@@ -41,9 +41,9 @@ export async function uploadMedia(conversationId, cipher) {
 }
 
 const _cache = new Map();
-export async function fetchMedia(path, keymat) {
+export async function fetchMedia(path, keymat, bucket = MEDIA_BUCKET) {
   if (_cache.has(path)) return _cache.get(path);
-  const { data, error } = await supa.storage.from(MEDIA_BUCKET).download(path);
+  const { data, error } = await supa.storage.from(bucket).download(path);
   if (error) throw error;
   const cipher = new Uint8Array(await data.arrayBuffer());
   const plain = await decryptMedia(cipher, keymat);
@@ -51,11 +51,15 @@ export async function fetchMedia(path, keymat) {
   return plain;
 }
 
-export function mimeFor(name) {
+export function mimeFor(name, kind) {
   const ext = (name.split('.').pop() || '').toLowerCase();
   const map = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp',
-    mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', pdf: 'application/pdf' };
-  return map[ext] || 'application/octet-stream';
+    bmp: 'image/bmp', heic: 'image/heic', mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm',
+    mov: 'video/quicktime', mkv: 'video/x-matroska', '3gp': 'video/3gpp', avi: 'video/x-msvideo',
+    pdf: 'application/pdf', txt: 'text/plain' };
+  // Vault items without a usable extension still know what they are.
+  const byKind = { image: 'image/jpeg', video: 'video/mp4' };
+  return map[ext] || byKind[kind] || 'application/octet-stream';
 }
 export const isImage = (t) => (t || '').startsWith('image/');
 export const isVideo = (t) => (t || '').startsWith('video/');

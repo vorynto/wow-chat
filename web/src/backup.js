@@ -76,11 +76,50 @@ async function encBlob(bytes, key) {
   return JSON.stringify({ n: b64.enc(nonce.buffer), m: b64.enc(mac.buffer), c: b64.enc(ciphertext.buffer) });
 }
 
+// Every row of one of my backup tables. The API caps a single response (1000 rows by default), so
+// page through; otherwise older or newer entries silently go missing. Throws on error.
+async function allRows(table, columns, key, userId) {
+  const out = [];
+  for (;;) {
+    const { data, error } = await supa.from(table).select(columns)
+      .eq('user_id', userId).order(key, { ascending: true }).range(out.length, out.length + 999);
+    if (error) throw error;
+    out.push(...data);
+    if (!data.length) return out;
+  }
+}
+
+/**
+ * The user's vault as backed up by the phone, newest first, or null if the backup is locked here.
+ * Each item: { id, deleted, type: 'image'|'video'|'document'|'link', name, url, key, path }.
+ * `key` + `path` feed fetchMedia(path, key, 'vault'). Throws if the server can't be reached.
+ */
+export async function loadVaultBackup() {
+  if (!_dk) return null;
+  const { data: { user } } = await supa.auth.getUser();
+  if (!user) return null;
+  const rows = await allRows(
+    'vault_backup', 'item_id, type, meta_enc, storage_path, created_at', 'item_id', user.id);
+  const out = [];
+  for (const r of rows) {
+    try {
+      const meta = JSON.parse(new TextDecoder().decode(await decBlob(r.meta_enc, _dk)));
+      out.push({
+        id: r.item_id, deleted: r.type === 'deleted', type: meta.type || r.type,
+        name: meta.name || '', url: meta.url || '', key: meta.keymat, path: r.storage_path,
+        at: r.created_at,
+      });
+    } catch (_) { /* skip an unreadable row */ }
+  }
+  return out.sort((a, b) => (a.at < b.at ? 1 : -1));
+}
+
 /**
  * Unlock the user's backup with their account password. Returns:
  *   'ok'       – DK recovered (history can now be restored)
  *   'nobackup' – this account has no backup identity yet (nothing to restore)
  *   'badpass'  – a backup exists but the password didn't unlock it
+ *   'error'    – couldn't check (network/server problem); try again later
  * Never throws into the auth flow.
  */
 export async function unlockBackup(password) {
@@ -89,8 +128,10 @@ export async function unlockBackup(password) {
     await ready();
     const { data: { user } } = await supa.auth.getUser();
     if (!user) return 'nobackup';
-    const { data: row } = await supa
+    const { data: row, error } = await supa
       .from('backup_keys').select('salt, wrapped_dk, verifier').eq('user_id', user.id).maybeSingle();
+    // A failed lookup is NOT "no backup": treating it as one could replace the real key.
+    if (error) return 'error';
     if (!row) return 'nobackup';
 
     const salt = new Uint8Array(b64.dec(row.salt));
@@ -106,7 +147,7 @@ export async function unlockBackup(password) {
     cacheDk(dk);
     return 'ok';
   } catch (_) {
-    return 'badpass';
+    return 'error';
   }
 }
 
@@ -129,12 +170,14 @@ export async function ensureBackupIdentity(password) {
     const k = await kek(password, salt);
     const wrapped = await encBlob(dk, k);
     const verifier = await encBlob(new TextEncoder().encode(VERIFY), dk);
-    await supa.from('backup_keys').upsert({
+    // insert, not upsert: overwriting an existing key would make the whole backup unreadable.
+    const { error } = await supa.from('backup_keys').insert({
       user_id: user.id,
       salt: b64.enc(salt.buffer),
       wrapped_dk: wrapped,
       verifier,
     });
+    if (error) return 'error';
     cacheDk(dk);
     return 'created';
   } catch (_) {
@@ -152,9 +195,7 @@ export async function syncMessagesFromBackup() {
   try {
     const { data: { user } } = await supa.auth.getUser();
     if (!user) return 0;
-    const { data: rows, error } = await supa
-      .from('message_backup').select('message_id, body_enc').eq('user_id', user.id);
-    if (error || !rows) return 0;
+    const rows = await allRows('message_backup', 'message_id, body_enc', 'message_id', user.id);
     const cache = LS.get('chat.cache', {});
     let added = 0;
     for (const r of rows) {
@@ -187,15 +228,17 @@ export async function rewrapBackup(newPassword) {
       const r = await ensureBackupIdentity(newPassword);
       return r === 'ok' || r === 'created';
     }
-    const { data: row } = await supa.from('backup_keys').select('salt').eq('user_id', user.id).maybeSingle();
+    const { data: row, error: readError } = await supa
+      .from('backup_keys').select('salt').eq('user_id', user.id).maybeSingle();
+    if (readError) return false;
     const salt = row ? new Uint8Array(b64.dec(row.salt)) : s.randombytes_buf(16);
     const k = await kek(newPassword, salt);
     const wrapped = await encBlob(_dk, k);
     const verifier = await encBlob(new TextEncoder().encode(VERIFY), _dk);
-    await supa.from('backup_keys').upsert({
+    const { error } = await supa.from('backup_keys').upsert({
       user_id: user.id, salt: b64.enc(salt.buffer), wrapped_dk: wrapped, verifier,
     });
-    return true;
+    return !error;
   } catch (_) { return false; }
 }
 

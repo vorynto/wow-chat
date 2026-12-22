@@ -29,19 +29,34 @@ class _CallScreenState extends State<CallScreen> {
   void initState() {
     super.initState();
     widget.service.state.addListener(_onState);
+    widget.service.reconnecting.addListener(_onState);
+    widget.service.remoteVideo.addListener(_onState);
+    // The call may already be over by the time this screen is up (no microphone access, say).
+    WidgetsBinding.instance.addPostFrameCallback((_) => _onState());
   }
 
+  bool _closed = false;
+
   void _onState() {
-    if (widget.service.state.value == CallState.ended && mounted) {
-      Navigator.of(context).maybePop();
-    } else if (mounted) {
+    if (!mounted || _closed) return;
+    if (widget.service.state.value != CallState.ended) {
       setState(() {});
+      return;
     }
+    _closed = true;
+    final reason = widget.service.endReason;
+    if (reason != null) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(reason), duration: const Duration(seconds: 6)));
+    }
+    Navigator.of(context).maybePop();
   }
 
   @override
   void dispose() {
     widget.service.state.removeListener(_onState);
+    widget.service.reconnecting.removeListener(_onState);
+    widget.service.remoteVideo.removeListener(_onState);
     super.dispose();
   }
 
@@ -57,6 +72,8 @@ class _CallScreenState extends State<CallScreen> {
       body: Stack(
         children: [
           if (video) ...[
+            if (!s.remoteVideo.value && peerId != null)
+              Center(child: UserAvatar(userId: peerId, radius: 56, fallbackLabel: widget.title)),
             Positioned.fill(
               child: RTCVideoView(s.remoteRenderer,
                   objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover),
@@ -156,7 +173,8 @@ class _CallScreenState extends State<CallScreen> {
   String _label(CallState s) => switch (s) {
         CallState.calling => 'Calling…',
         CallState.ringing => widget.service.isVideo ? 'Incoming video call' : 'Incoming voice call',
-        CallState.connected => 'Connected',
+        CallState.connecting => 'Connecting…',
+        CallState.connected => widget.service.reconnecting.value ? 'Reconnecting…' : 'Connected',
         CallState.ended => 'Ended',
         CallState.idle => '',
       };

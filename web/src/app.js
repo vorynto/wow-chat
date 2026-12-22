@@ -166,6 +166,8 @@ async function restoreBackup(password, create = false) {
       if (n > 0) toast(`Restored ${n} message${n === 1 ? '' : 's'}.`);
     } else if (status === 'badpass') {
       toast('Couldn’t restore chat history (backup password mismatch).');
+    } else if (status === 'error') {
+      toast('Couldn’t reach your backup. Unlock it from the Vault to try again.');
     }
   } catch (_) {}
 }

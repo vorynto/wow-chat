@@ -3,6 +3,8 @@ import 'dart:typed_data';
 import 'package:libsignal_protocol_dart/libsignal_protocol_dart.dart';
 import 'package:cryptography/cryptography.dart';
 
+import '../util/async_lock.dart';
+
 /// End-to-end message + media encryption.
 ///
 /// Text messages use the Signal Double Ratchet (via libsignal). Large media is encrypted
@@ -16,6 +18,10 @@ class E2EService {
   E2EService(this._stores);
   final SignalProtocolStore _stores;
 
+  /// Every ratchet step is load -> advance -> store. Chat and calls share the same sessions, so
+  /// two overlapping steps would overwrite each other and corrupt the session. Process-wide.
+  static final ratchetLock = AsyncLock();
+
   /// Establish a session with a recipient using their published prekey bundle.
   Future<void> startSession({
     required SignalProtocolAddress remote,
@@ -26,14 +32,20 @@ class E2EService {
   }
 
   /// Encrypt plaintext for a recipient. Returns a base64 envelope to store in messages.body_enc.
-  Future<String> encryptText(SignalProtocolAddress remote, String plaintext) async {
+  Future<String> encryptText(SignalProtocolAddress remote, String plaintext) =>
+      ratchetLock.run(() => _encryptText(remote, plaintext));
+
+  Future<String> _encryptText(SignalProtocolAddress remote, String plaintext) async {
     final cipher = SessionCipher.fromStore(_stores, remote);
     final msg = await cipher.encrypt(Uint8List.fromList(utf8.encode(plaintext)));
     return jsonEncode({'t': msg.getType(), 'b': base64.encode(msg.serialize())});
   }
 
   /// Decrypt an envelope from messages.body_enc.
-  Future<String> decryptText(SignalProtocolAddress remote, String envelope) async {
+  Future<String> decryptText(SignalProtocolAddress remote, String envelope) =>
+      ratchetLock.run(() => _decryptText(remote, envelope));
+
+  Future<String> _decryptText(SignalProtocolAddress remote, String envelope) async {
     final j = jsonDecode(envelope) as Map<String, dynamic>;
     final type = j['t'] as int;
     final bytes = base64.decode(j['b'] as String);

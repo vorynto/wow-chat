@@ -1,13 +1,15 @@
 import { supa } from './supa.js';
 import {
-  ensureRegistered, peerDevice, encryptFor, decryptFrom,
+  ensureRegistered, peerDevice, encryptFor, decryptFrom, deviceId,
 } from './signal.js';
 import { syncMessagesFromBackup, backupMessage, fetchBackupMessage } from './backup.js';
 import { avatarNode } from './avatar.js';
 import { openSettings } from './settings.js';
-import { app, renderTodo, escapeHtml, toast, showModal, setChatOpen, LS } from './app.js';
+import { app, renderTodo, escapeHtml, toast, showModal, setChatOpen, isChatOpen, LS } from './app.js';
 import { encryptMedia, uploadMedia, fetchMedia, mimeFor, isImage, isVideo } from './media.js';
-import { openVault } from './vault.js';
+import { openVault, vaultBytes } from './vault.js';
+import { openViewer, saveFile } from './viewer.js';
+import { pickFile } from './privacy.js';
 import { buildPreview, previewCard, linkify, firstUrl } from './link_preview.js';
 
 let me = null;
@@ -24,6 +26,7 @@ export async function enterChat() {
   // Fill in any history this browser can't decrypt itself (it's a new Signal
   // device) from the shared cloud backup. Idempotent; no-op if not unlocked.
   try { await syncMessagesFromBackup(); } catch (_) {}
+  if (!isChatOpen()) return; // the tab was hidden while we were loading
   renderConversations();
 }
 
@@ -56,7 +59,7 @@ async function renderConversations() {
   root.querySelector('#back').onclick = leaveChatToTodo;
   root.querySelector('#plus').onclick = newChat;
   root.querySelector('#settings').onclick = () => openSettings(renderConversations);
-  root.querySelector('#vault').onclick = () => openVault(me, renderConversations);
+  root.querySelector('#vault').onclick = () => openVault(me, { onBack: renderConversations, onSend: shareFromVault });
 
   const list = root.querySelector('#list');
   const { data: convs, error } = await supa
@@ -141,8 +144,19 @@ async function openConversation(id, peer) {
   root.querySelector('#send').onclick = sendCurrent;
   inp.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendCurrent(); } };
   const fileInput = root.querySelector('#file');
-  root.querySelector('#attach').onclick = () => fileInput.click();
-  fileInput.onchange = () => { const f = fileInput.files[0]; if (f) sendFile(f); fileInput.value = ''; };
+  const here = conv; // keep sending to this chat, whatever is on screen when it's ready
+  root.querySelector('#attach').onclick = () => showModal(`
+    <h3>Attach</h3>
+    <button class="btn" id="dev">From this device</button>
+    <button class="btn" id="vlt" style="margin-top:8px">From vault</button>
+    <button class="btn ghost" id="cancel">Cancel</button>`, (modal, close) => {
+    modal.querySelector('#dev').onclick = () => { close(); pickFile(fileInput); };
+    modal.querySelector('#vlt').onclick = () => {
+      close(); openVault(me, { pick: true, onSend: (items) => sendVaultItems(here, items) });
+    };
+    modal.querySelector('#cancel').onclick = close;
+  });
+  fileInput.onchange = () => { const f = fileInput.files[0]; if (f) sendFile(here, f); fileInput.value = ''; };
 
   await loadMessages();
   subscribe();
@@ -187,7 +201,7 @@ async function toMessage(r) {
       m.media = { path: r.media_path, key: content.key, name: content.name || 'file', type: content.type || mimeFor(content.name || '') };
       m.body = content.caption || '';
     } else {
-      m.body = content.text ?? '';
+      m.body = content.text ?? content.sticker ?? '';
       if (content.link) m.link = content.link;
     }
   }
@@ -229,7 +243,7 @@ function mediaNode(media) {
     img.alt = media.name;
     fetchMedia(media.path, media.key).then((bytes) => {
       const url = URL.createObjectURL(new Blob([bytes], { type: media.type }));
-      img.src = url; img.onclick = () => window.open(url, '_blank');
+      img.src = url; img.onclick = () => openViewer({ url, name: media.name });
     }).catch(() => { img.replaceWith(document.createTextNode('[image unavailable]')); });
     return img;
   }
@@ -238,7 +252,7 @@ function mediaNode(media) {
     v.controls = true; v.style.cssText = 'max-width:240px;border-radius:10px;display:block';
     fetchMedia(media.path, media.key).then((bytes) => {
       v.src = URL.createObjectURL(new Blob([bytes], { type: media.type }));
-    }).catch(() => {});
+    }).catch(() => { v.replaceWith(document.createTextNode('[video unavailable]')); });
     return v;
   }
   const a = document.createElement('button');
@@ -248,33 +262,82 @@ function mediaNode(media) {
     try {
       const bytes = await fetchMedia(media.path, media.key);
       const url = URL.createObjectURL(new Blob([bytes], { type: media.type }));
-      window.open(url, '_blank');
+      saveFile(url, media.name);
     } catch (e) { toast('Open failed'); }
   };
   return a;
 }
 
-async function sendFile(file) {
-  if (!conv.peerDev) { toast('Can’t send yet — the other person must open the app once.'); return; }
+// Encrypt [body] for every device in the chat, store the message, and show it if that chat is open.
+async function sendBody(to, body, mediaPath = null) {
+  const envelope = await encryptFor(to.peerId, to.peerDev, body);
+  const tenant = (await supa.rpc('current_tenant_id')).data;
+  const { data, error } = await supa.from('messages').insert({
+    tenant_id: tenant, conversation_id: to.id, sender_id: me, body_enc: envelope,
+    ...(mediaPath ? { media_path: mediaPath } : {}),
+  }).select('*').single();
+  if (error) throw error;
+  cachePlain(data.id, body);
+  backupMessage(data.id, body);
+  if (conv?.id === to.id && !msgs.some((m) => m.id === data.id)) {
+    msgs.push(await toMessage(data));
+    renderMessages();
+  }
+}
+
+async function sendMedia(to, bytes, name, type, extra = {}) {
+  const { cipher, keymat } = await encryptMedia(bytes);
+  const path = await uploadMedia(to.id, cipher);
+  await sendBody(to, JSON.stringify({ kind: 'media', name, type, key: keymat, ...extra }), path);
+}
+
+async function sendFile(to, file) {
+  if (!to.peerDev) { toast('Can’t send yet — the other person must open the app once.'); return; }
   toast('Encrypting…');
   try {
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    const { cipher, keymat } = await encryptMedia(bytes);
-    const path = await uploadMedia(conv.id, cipher);
-    const type = file.type || mimeFor(file.name);
-    const body = JSON.stringify({ kind: 'media', name: file.name, type, key: keymat });
-    const envelope = await encryptFor(conv.peerId, conv.peerDev, body);
-    const tenant = (await supa.rpc('current_tenant_id')).data;
-    const { data, error } = await supa.from('messages').insert({
-      tenant_id: tenant, conversation_id: conv.id, sender_id: me, body_enc: envelope, media_path: path,
-    }).select('id, created_at, media_path').single();
-    if (error) throw error;
-    cachePlain(data.id, body);
-    backupMessage(data.id, body);
-    msgs.push({ id: data.id, mine: true, kind: 'media', at: new Date(data.created_at), body: '',
-      media: { path, key: keymat, name: file.name, type } });
-    renderMessages();
+    await sendMedia(to, new Uint8Array(await file.arrayBuffer()), file.name, file.type || mimeFor(file.name));
   } catch (e) { toast('Send failed: ' + (e.message || e)); }
+}
+
+async function sendVaultItems(to, items) {
+  if (!to.peerDev) { toast('Can’t send yet — the other person must open the app once.'); return; }
+  toast(items.length > 1 ? `Sending ${items.length} items…` : 'Sending…');
+  let sent = 0;
+  try {
+    for (const it of items) {
+      if (it.kind === 'link') await sendBody(to, JSON.stringify({ kind: 'text', text: it.url }));
+      // fv = from my vault, so my phone doesn't save a second copy there.
+      else await sendMedia(to, await vaultBytes(it), it.name || 'file', it.mime, { fv: 1 });
+      sent++;
+    }
+    toast('Sent to @' + to.handle);
+  } catch (e) {
+    toast(`Send failed${items.length > 1 ? ` after ${sent} of ${items.length}` : ''}: ${e.message || e}`);
+  }
+}
+
+// From the vault screen: pick a chat, then send there.
+async function shareFromVault(items) {
+  const { data: convs, error } = await supa
+    .from('conversations').select('id, is_group').order('created_at', { ascending: false });
+  if (error) { toast('Couldn’t load chats: ' + error.message); return; }
+  const targets = [];
+  for (const c of convs) {
+    if (c.is_group) continue;
+    const p = await conversationPeer(c.id);
+    if (p) targets.push({ id: c.id, peerId: p.userId, handle: p.handle, peerDev: p.dev });
+  }
+  if (!isChatOpen()) return;
+  if (!targets.length) { toast('Start a chat first, then send to it.'); return; }
+  showModal('<h3>Send to</h3><div id="people"></div><button class="btn ghost" id="cancel">Cancel</button>', (modal, close) => {
+    for (const t of targets) {
+      const b = document.createElement('button'); b.className = 'btn'; b.style.marginBottom = '8px';
+      b.textContent = '@' + t.handle;
+      b.onclick = () => { close(); sendVaultItems(t, items); };
+      modal.querySelector('#people').appendChild(b);
+    }
+    modal.querySelector('#cancel').onclick = close;
+  });
 }
 function fmtTime(d) { let h = d.getHours() % 12; if (h === 0) h = 12; return `${h}:${String(d.getMinutes()).padStart(2, '0')} ${d.getHours() < 12 ? 'AM' : 'PM'}`; }
 
@@ -302,7 +365,8 @@ async function updateLastSeen(subEl) {
 async function sendCurrent() {
   const inp = document.querySelector('#inp'); const text = inp.value.trim(); if (!text) return;
   inp.value = ''; inp.style.height = 'auto';
-  if (!conv.peerDev) { toast('Can’t send yet — the other person must open the app once.'); return; }
+  const to = conv;
+  if (!to.peerDev) { toast('Can’t send yet — the other person must open the app once.'); return; }
   const content = { kind: 'text', text };
   // Build an Open Graph preview (embedded in the E2E payload, like mobile). Bounded so a slow
   // site never holds the message hostage — send plain if it isn't ready in time.
@@ -317,18 +381,11 @@ async function sendCurrent() {
   }
   const body = JSON.stringify(content);
   try {
-    const envelope = await encryptFor(conv.peerId, conv.peerDev, body);
-    const tenant = (await supa.rpc('current_tenant_id')).data;
-    const { data, error } = await supa.from('messages').insert({
-      tenant_id: tenant, conversation_id: conv.id, sender_id: me, body_enc: envelope,
-    }).select('id, created_at').single();
-    if (error) throw error;
-    cachePlain(data.id, body);
-    backupMessage(data.id, body);
-    msgs.push({ id: data.id, mine: true, body: text, at: new Date(data.created_at), link: content.link });
-    renderMessages();
+    await sendBody(to, body);
   } catch (e) { toast('Send failed: ' + (e.message || e)); }
 }
+
+function senderDevice(envelope) { try { return JSON.parse(envelope).s; } catch (_) { return null; } }
 
 function subscribe() {
   if (channel) { try { supa.removeChannel(channel); } catch (_) {} }
@@ -338,9 +395,13 @@ function subscribe() {
       async (payload) => {
         const r = payload.new;
         if (msgs.some((m) => m.id === r.id)) return;
-        if (r.sender_id === me) return; // already shown optimistically
-        msgs.push(await toMessage(r));
+        // Sent from this very browser: sendBody shows it. From my phone: show it here too.
+        if (r.sender_id === me && senderDevice(r.body_enc) === deviceId()) return;
+        const m = await toMessage(r);
+        if (conv?.id !== r.conversation_id || msgs.some((x) => x.id === m.id)) return;
+        msgs.push(m);
         renderMessages();
+        if (r.sender_id === me) return;
         // I'm looking at this chat, so their new message is read immediately.
         supa.rpc('mark_messages_read', { p_conversation: conv.id }).then(() => {}, () => {});
       })

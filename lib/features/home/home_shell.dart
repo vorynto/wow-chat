@@ -357,7 +357,8 @@ class _CallsTabState extends ConsumerState<_CallsTab> {
       }
       final calls = ref.read(callServiceProvider);
       await calls.init();
-      await calls.startCall(
+      if (calls.isBusy) return;
+      calls.startCall(
         conversationId: conversationId,
         peerUserId: peer.userId,
         peerDeviceId: peer.deviceId!,

@@ -7,6 +7,10 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <uses-permission android:name="android.permission.CAMERA"/>
+    <!-- Without MODIFY_AUDIO_SETTINGS Android ignores call audio mode and speaker/earpiece
+         switching; CHANGE_NETWORK_STATE lets WebRTC follow a Wi-Fi <-> mobile data switch. -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
 
     <!-- Keep a call alive in the background (flutter_foreground_task). The mic/camera service

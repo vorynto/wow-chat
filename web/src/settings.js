@@ -3,6 +3,7 @@ import { escapeHtml, toast, showModal, renderTodo, setCode, setPanic, LS } from 
 import { store as signalStore } from './signal.js';
 import { avatarNode, avatarFor, setMyAvatar, encodeAvatarFile, myUserId, primeAvatar } from './avatar.js';
 import { rewrapBackup, lockBackup } from './backup.js';
+import { pickFile } from './privacy.js';
 
 // Web port of the mobile Privacy/Settings screen: profile photo + name, visibility,
 // disappearing messages, workspace members, and access controls (secret code, login
@@ -25,7 +26,8 @@ async function saveSettings(uid, patch) {
   try {
     const tenant = (await supa.rpc('current_tenant_id')).data;
     if (!tenant) return;
-    await supa.from('privacy_settings').upsert({ user_id: uid, tenant_id: tenant, ...patch });
+    const { error } = await supa.from('privacy_settings').upsert({ user_id: uid, tenant_id: tenant, ...patch });
+    if (error) throw error;
   } catch (e) { toast('Couldn’t save setting'); }
 }
 
@@ -49,7 +51,7 @@ export async function openSettings(onBack) {
   // ── Profile ───────────────────────────────────────────────────────────────
   body.appendChild(section('Profile'));
   const prow = document.createElement('div'); prow.className = 'srow';
-  const av = avatarNode(uid, prof.handle || '?', 56);
+  let av = avatarNode(uid, prof.handle || '?', 56);
   const pinfo = document.createElement('div'); pinfo.style.flex = '1';
   pinfo.innerHTML = `<div class="nm">${escapeHtml(prof.display_name || prof.handle || 'You')}</div>
     <div class="pv">@${escapeHtml(prof.handle || 'you')}</div>`;
@@ -57,7 +59,7 @@ export async function openSettings(onBack) {
   const changeBtn = pill('Change photo');
   const removeBtn = pill('Remove', true);
   const fileIn = document.createElement('input'); fileIn.type = 'file'; fileIn.accept = 'image/*'; fileIn.style.display = 'none';
-  changeBtn.onclick = () => fileIn.click();
+  changeBtn.onclick = () => pickFile(fileIn);
   fileIn.onchange = async () => {
     const f = fileIn.files && fileIn.files[0]; fileIn.value = '';
     if (!f) return;
@@ -66,12 +68,12 @@ export async function openSettings(onBack) {
       const b64 = await encodeAvatarFile(f);
       await setMyAvatar(b64);
       const fresh = avatarNode(uid, prof.handle || '?', 56);
-      av.replaceWith(fresh); // show the new one
+      av.replaceWith(fresh); av = fresh;
       toast('Profile photo updated');
     } catch (e) { toast('Could not set photo'); }
   };
   removeBtn.onclick = async () => {
-    try { await setMyAvatar(null); primeAvatar(uid, ''); const fresh = avatarNode(uid, prof.handle || '?', 56); av.replaceWith(fresh); toast('Photo removed'); }
+    try { await setMyAvatar(null); primeAvatar(uid, ''); const fresh = avatarNode(uid, prof.handle || '?', 56); av.replaceWith(fresh); av = fresh; toast('Photo removed'); }
     catch (_) { toast('Could not remove photo'); }
   };
   pbtns.appendChild(changeBtn); pbtns.appendChild(removeBtn);
@@ -82,7 +84,8 @@ export async function openSettings(onBack) {
     const name = await promptText('Display name', 'Your name', prof.display_name || '');
     if (name == null) return;
     try {
-      await supa.from('profiles').update({ display_name: name || null }).eq('id', uid);
+      const { error } = await supa.from('profiles').update({ display_name: name || null }).eq('id', uid);
+      if (error) throw error;
       prof.display_name = name;
       pinfo.querySelector('.nm').textContent = name || prof.handle || 'You';
       toast('Name updated');
@@ -142,8 +145,9 @@ export async function openSettings(onBack) {
     try {
       const { error } = await supa.auth.updateUser({ password: pw });
       if (error) { toast('Failed: ' + error.message); return; }
-      await rewrapBackup(pw); // keep the encrypted backup unlockable under the new password
-      toast('Password updated');
+      // Keep the encrypted backup unlockable under the new password.
+      const ok = await rewrapBackup(pw) || await rewrapBackup(pw);
+      toast(ok ? 'Password updated' : 'Password changed, but your backup still uses the old one. Set the password again.');
     } catch (e) { toast('Failed: ' + (e.message || e)); }
   }));
   body.appendChild(actionRow('Set panic code', 'Typing it in the To-Do app wipes everything', async () => {

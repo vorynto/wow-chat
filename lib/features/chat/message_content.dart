@@ -51,6 +51,7 @@ class MessageContent {
     this.caption,
     this.replyTo,
     this.linkPreview,
+    this.fromVault = false,
   });
 
   final String kind;
@@ -62,6 +63,8 @@ class MessageContent {
   final String? caption;
   final ReplyRef? replyTo;
   final LinkPreview? linkPreview;
+  /// Sent out of the sender's own vault, so the sender's app doesn't save a second copy there.
+  final bool fromVault;
 
   bool get isSticker => kind == 'sticker';
   bool get isMedia => kind == 'media';
@@ -79,6 +82,7 @@ class MessageContent {
         if (caption != null && caption!.isNotEmpty) 'caption': caption,
         if (replyTo != null) 'replyTo': replyTo!.toJson(),
         if (linkPreview != null) 'link': linkPreview!.toJson(),
+        if (fromVault) 'fv': 1,
       };
 
   String encode() => jsonEncode(toJson());
@@ -104,6 +108,7 @@ class MessageContent {
           linkPreview: j['link'] is Map<String, dynamic>
               ? LinkPreview.fromJson(j['link'] as Map<String, dynamic>)
               : null,
+          fromVault: j['fv'] == 1,
         );
       }
     } catch (_) {

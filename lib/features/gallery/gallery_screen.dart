@@ -7,13 +7,16 @@ import 'package:photo_manager/photo_manager.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 
+import '../../core/backup/backup_service.dart';
 import '../../core/providers.dart';
 import '../../core/storage/app_lock.dart';
 import 'device_media_picker.dart';
 import 'device_media_service.dart';
 import 'gallery_repository.dart';
+import 'vault_send.dart';
 
-/// The private Vault: encrypted photos, videos, documents and links, stored only on-device.
+/// The private Vault: encrypted photos, videos, documents and links. Kept on-device,
+/// with an encrypted backup only the user's password can open.
 /// Media shared in chats is mirrored here automatically (never written to the phone gallery),
 /// and the user can also hide items from their phone gallery by importing them.
 class GalleryScreen extends ConsumerStatefulWidget {
@@ -23,13 +26,105 @@ class GalleryScreen extends ConsumerStatefulWidget {
 }
 
 class _GalleryScreenState extends ConsumerState<GalleryScreen> {
-  int _reload = 0;
   bool _importing = false;
 
   GalleryRepository get _repo => ref.read(galleryRepositoryProvider);
   final _media = DeviceMediaService();
 
-  void _refresh() => setState(() => _reload++);
+  final _backup = BackupService.instance;
+
+  @override
+  void initState() {
+    super.initState();
+    _backup.vaultRevision.addListener(_refresh);
+    // Pick up anything a reinstall, another device or an interrupted sync left outstanding.
+    _backup.syncVault();
+  }
+
+  @override
+  void dispose() {
+    _backup.vaultRevision.removeListener(_refresh);
+    super.dispose();
+  }
+
+  void _refresh() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _unlock() async {
+    final pw = TextEditingController();
+    final entered = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Restore your vault'),
+        content: TextField(
+          controller: pw,
+          obscureText: true,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'Login password'),
+          onSubmitted: (v) => Navigator.pop(ctx, v),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, pw.text), child: const Text('Restore')),
+        ],
+      ),
+    );
+    if (entered == null || entered.isEmpty) return;
+    String? problem;
+    try {
+      if (!await _backup.unlockWithPassword(entered)) {
+        problem = 'That password doesn’t open your backup. If you changed your password recently, try the old one.';
+      }
+    } catch (_) {
+      problem = 'Couldn’t reach the server. Check your connection and try again.';
+    }
+    if (problem != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(problem)));
+    }
+  }
+
+  /// One line above the tabs saying where the backup stands; hidden when all is well.
+  Widget _banner() => ValueListenableBuilder<VaultSyncStatus>(
+        valueListenable: _backup.vaultStatus,
+        builder: (_, s, __) {
+          final (String text, String? action, VoidCallback? onTap) = switch (s) {
+            VaultSyncStatus(locked: true) => (
+                'Backup is locked on this phone. Enter your password to restore your vault.',
+                'Unlock',
+                _unlock,
+              ),
+            VaultSyncStatus(running: true, total: > 0) => (
+                'Syncing vault… ${s.done} of ${s.total}',
+                null,
+                null,
+              ),
+            VaultSyncStatus(offline: true) => (
+                'Couldn’t check your vault backup.',
+                'Retry',
+                _backup.syncVault,
+              ),
+            VaultSyncStatus(failed: > 0) => (
+                '${s.failed} item${s.failed == 1 ? '' : 's'} couldn’t be synced. '
+                    'Items not backed up are lost if you uninstall.',
+                'Retry',
+                _backup.syncVault,
+              ),
+            _ => ('', null, null),
+          };
+          if (text.isEmpty) return const SizedBox.shrink();
+          return Material(
+            color: Theme.of(context).colorScheme.surfaceContainerHighest,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: Row(children: [
+                Expanded(child: Text(text, style: const TextStyle(fontSize: 13))),
+                if (action != null) TextButton(onPressed: onTap, child: Text(action)),
+              ]),
+            ),
+          );
+        },
+      );
 
   Future<void> _import() async {
     if (!await _media.ensureReadPermission()) {
@@ -109,14 +204,21 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
             ],
           ),
         ),
-        body: TabBarView(
-          children: [
-            _MediaGrid(key: ValueKey('img$_reload'), repo: _repo, type: 'image', onChanged: _refresh),
-            _MediaGrid(key: ValueKey('vid$_reload'), repo: _repo, type: 'video', onChanged: _refresh),
-            _DocList(key: ValueKey('doc$_reload'), repo: _repo, onChanged: _refresh),
-            _LinkList(key: ValueKey('lnk$_reload'), repo: _repo, onChanged: _refresh),
-          ],
-        ),
+        body: Column(children: [
+          _banner(),
+          Expanded(
+            child: TabBarView(
+              // Not const, and no changing keys: a rebuild re-reads the list but keeps showing
+              // the current items (and scroll position) until the new list is in.
+              children: [
+                _MediaGrid(repo: _repo, type: 'image', onChanged: _refresh),
+                _MediaGrid(repo: _repo, type: 'video', onChanged: _refresh),
+                _DocList(repo: _repo, onChanged: _refresh),
+                _LinkList(repo: _repo, onChanged: _refresh),
+              ],
+            ),
+          ),
+        ]),
         floatingActionButton: FloatingActionButton(
           onPressed: _importing ? null : _import,
           child: _importing
@@ -125,6 +227,36 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
         ),
       ),
     );
+  }
+}
+
+/// Long-press menu for any vault item: send it to a chat, or delete it.
+Future<void> _itemMenu(
+    BuildContext context, WidgetRef ref, GalleryRepository repo, GalleryItem item,
+    VoidCallback onChanged) async {
+  final choice = await showModalBottomSheet<String>(
+    context: context,
+    builder: (ctx) => SafeArea(
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        ListTile(
+          leading: const Icon(Icons.send),
+          title: const Text('Send in chat'),
+          onTap: () => Navigator.pop(ctx, 'send'),
+        ),
+        ListTile(
+          leading: const Icon(Icons.delete_outline),
+          title: const Text('Delete'),
+          onTap: () => Navigator.pop(ctx, 'delete'),
+        ),
+      ]),
+    ),
+  );
+  if (!context.mounted) return;
+  if (choice == 'send') {
+    await shareVaultItem(context, ref, item);
+  } else if (choice == 'delete' && await _confirmDelete(context, item)) {
+    await repo.delete(item);
+    onChanged();
   }
 }
 
@@ -143,14 +275,14 @@ Future<bool> _confirmDelete(BuildContext context, GalleryItem item) async {
   return ok == true;
 }
 
-class _MediaGrid extends StatelessWidget {
-  const _MediaGrid({super.key, required this.repo, required this.type, required this.onChanged});
+class _MediaGrid extends ConsumerWidget {
+  const _MediaGrid({required this.repo, required this.type, required this.onChanged});
   final GalleryRepository repo;
   final String type;
   final VoidCallback onChanged;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     return FutureBuilder<List<GalleryItem>>(
       future: repo.list(type: type),
       builder: (_, snap) {
@@ -169,10 +301,8 @@ class _MediaGrid extends StatelessWidget {
             return GestureDetector(
               onTap: () => Navigator.of(context).push(MaterialPageRoute(
                 builder: (_) => _Viewer(item: item, repo: repo))),
-              onLongPress: () async {
-                if (await _confirmDelete(context, item)) { await repo.delete(item); onChanged(); }
-              },
-              child: _Thumb(item: item, repo: repo),
+              onLongPress: () => _itemMenu(context, ref, repo, item, onChanged),
+              child: VaultThumb(key: ValueKey(item.id), item: item, repo: repo),
             );
           },
         );
@@ -181,8 +311,8 @@ class _MediaGrid extends StatelessWidget {
   }
 }
 
-class _DocList extends StatelessWidget {
-  const _DocList({super.key, required this.repo, required this.onChanged});
+class _DocList extends ConsumerWidget {
+  const _DocList({required this.repo, required this.onChanged});
   final GalleryRepository repo;
   final VoidCallback onChanged;
 
@@ -199,7 +329,7 @@ class _DocList extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     return FutureBuilder<List<GalleryItem>>(
       future: repo.list(type: 'document'),
       builder: (_, snap) {
@@ -218,9 +348,7 @@ class _DocList extends StatelessWidget {
               title: Text(item.name, maxLines: 1, overflow: TextOverflow.ellipsis),
               subtitle: Text('${(item.size / 1024).toStringAsFixed(0)} KB'),
               onTap: () => _open(context, item),
-              onLongPress: () async {
-                if (await _confirmDelete(context, item)) { await repo.delete(item); onChanged(); }
-              },
+              onLongPress: () => _itemMenu(context, ref, repo, item, onChanged),
             );
           },
         );
@@ -229,8 +357,8 @@ class _DocList extends StatelessWidget {
   }
 }
 
-class _LinkList extends StatelessWidget {
-  const _LinkList({super.key, required this.repo, required this.onChanged});
+class _LinkList extends ConsumerWidget {
+  const _LinkList({required this.repo, required this.onChanged});
   final GalleryRepository repo;
   final VoidCallback onChanged;
 
@@ -242,7 +370,7 @@ class _LinkList extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     return FutureBuilder<List<GalleryItem>>(
       future: repo.list(type: 'link'),
       builder: (_, snap) {
@@ -276,9 +404,7 @@ class _LinkList extends StatelessWidget {
               subtitle: Text(item.url ?? '', maxLines: 1, overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontSize: 11, color: Colors.grey)),
               onTap: () => _open(item.url ?? item.name),
-              onLongPress: () async {
-                if (await _confirmDelete(context, item)) { await repo.delete(item); onChanged(); }
-              },
+              onLongPress: () => _itemMenu(context, ref, repo, item, onChanged),
             );
           },
         );
@@ -287,40 +413,16 @@ class _LinkList extends StatelessWidget {
   }
 }
 
-/// Grid thumbnail: decrypts image bytes (downscaled) in memory; videos show a placeholder.
-class _Thumb extends StatelessWidget {
-  const _Thumb({required this.item, required this.repo});
-  final GalleryItem item;
-  final GalleryRepository repo;
-
-  @override
-  Widget build(BuildContext context) {
-    if (item.isVideo) {
-      return Container(
-        color: Colors.grey.shade900,
-        child: const Center(child: Icon(Icons.play_circle_outline, size: 36)),
-      );
-    }
-    return FutureBuilder<Uint8List>(
-      future: repo.bytes(item),
-      builder: (_, snap) {
-        if (!snap.hasData) return Container(color: Colors.grey.shade900);
-        return Image.memory(snap.data!, fit: BoxFit.cover, cacheWidth: 300, gaplessPlayback: true);
-      },
-    );
-  }
-}
-
 /// Full-screen viewer: zoomable image or in-app video player.
-class _Viewer extends StatefulWidget {
+class _Viewer extends ConsumerStatefulWidget {
   const _Viewer({required this.item, required this.repo});
   final GalleryItem item;
   final GalleryRepository repo;
   @override
-  State<_Viewer> createState() => _ViewerState();
+  ConsumerState<_Viewer> createState() => _ViewerState();
 }
 
-class _ViewerState extends State<_Viewer> {
+class _ViewerState extends ConsumerState<_Viewer> {
   VideoPlayerController? _video;
   String? _tempPath;
 
@@ -352,7 +454,13 @@ class _ViewerState extends State<_Viewer> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.black,
-      appBar: AppBar(backgroundColor: Colors.black, title: Text(widget.item.name)),
+      appBar: AppBar(backgroundColor: Colors.black, title: Text(widget.item.name), actions: [
+        IconButton(
+          icon: const Icon(Icons.send),
+          tooltip: 'Send in chat',
+          onPressed: () => shareVaultItem(context, ref, widget.item),
+        ),
+      ]),
       body: Center(
         child: widget.item.isVideo
             ? (_video == null

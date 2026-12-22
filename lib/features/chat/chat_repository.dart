@@ -258,6 +258,7 @@ class ChatRepository {
     String caption = '',
     ReplyRef? replyTo,
     int? ttlSec,
+    bool fromVault = false,
   }) async {
     await _ensureCrypto();
     final tenantId = await _supabase.currentTenantId();
@@ -284,6 +285,7 @@ class ChatRepository {
         mediaKey: keyMaterial,
         caption: caption,
         replyTo: replyTo,
+        fromVault: fromVault,
       ),
     );
   }

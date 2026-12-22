@@ -14,9 +14,11 @@ import 'package:emoji_picker_flutter/emoji_picker_flutter.dart';
 import '../../core/providers.dart';
 import '../../core/presence/presence_service.dart';
 import '../../core/storage/app_lock.dart';
+import '../../core/util/mime.dart';
 import '../calls/call_screen.dart';
 import '../calls/call_log.dart';
 import '../gallery/gallery_repository.dart';
+import '../gallery/vault_send.dart';
 import '../profile/user_avatar.dart';
 import 'chat_repository.dart';
 import 'gif_picker_screen.dart';
@@ -80,7 +82,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   /// Mirror anything shared in this chat into the private Vault: images/videos/documents are
   /// decrypted and re-stored in the encrypted vault; links are saved to the Links tab. Received
   /// media never touches the phone's public gallery — it lives only here.
-  void _autoSaveToVault(List<ChatMessage> msgs) {
+  void _autoSaveToVault(List<ChatMessage> msgs, String? me) {
     final gallery = ref.read(galleryRepositoryProvider);
     final chat = ref.read(chatRepositoryProvider);
     for (final m in msgs) {
@@ -88,6 +90,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       _vaultDone.add(m.id);
       final c = m.content;
       if (c == null) continue;
+      if (c.fromVault && m.senderId == me) continue; // I sent it from my vault; it's there already
       if (c.isMedia && m.mediaPath != null && c.mediaKey != null) {
         () async {
           try {
@@ -441,7 +444,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           otherUserId: widget.otherUserId,
           otherDeviceId: widget.otherDeviceId,
           fileName: f.name,
-          mimeType: _mimeFor(f.extension),
+          mimeType: mimeForName(f.name),
           bytes: f.bytes!,
           replyTo: reply,
           ttlSec: ttl,
@@ -519,15 +522,29 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     if (s != null) await _sendSticker(s);
   }
 
-  String _mimeFor(String? ext) => switch ((ext ?? '').toLowerCase()) {
-        'jpg' || 'jpeg' => 'image/jpeg',
-        'png' => 'image/png',
-        'gif' => 'image/gif',
-        'webp' => 'image/webp',
-        'mp4' => 'video/mp4',
-        'pdf' => 'application/pdf',
-        _ => 'application/octet-stream',
-      };
+  /// Pick items from the private vault and send them here, one message each.
+  Future<void> _sendFromVault() async {
+    final vault = ref.read(galleryRepositoryProvider);
+    final repo = ref.read(chatRepositoryProvider);
+    final items = await Navigator.of(context).push<List<GalleryItem>>(
+      MaterialPageRoute(builder: (_) => VaultPickerScreen(repo: vault)),
+    );
+    if (items == null || items.isEmpty || !mounted) return;
+    await _run((reply, ttl) async {
+      for (var i = 0; i < items.length; i++) {
+        await sendVaultItem(
+          chat: repo,
+          vault: vault,
+          item: items[i],
+          conversationId: widget.conversationId,
+          otherUserId: widget.otherUserId,
+          otherDeviceId: widget.otherDeviceId,
+          replyTo: i == 0 ? reply : null,
+          ttlSec: ttl,
+        );
+      }
+    });
+  }
 
   Future<void> _openFile(ChatMessage m) async {
     final c = m.content;
@@ -617,6 +634,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             children: [
               _attachTile(ctx, Icons.photo_library_rounded, 'Gallery', const Color(0xFF7C4DFF),
                   () => _attach(type: FileType.media)),
+              _attachTile(ctx, Icons.lock_person_rounded, 'Vault', const Color(0xFF14B8A6),
+                  _sendFromVault),
               _attachTile(ctx, Icons.photo_camera_rounded, 'Camera', const Color(0xFFEC4899),
                   _captureCamera),
               _attachTile(ctx, Icons.description_rounded, 'Document', const Color(0xFF6366F1),
@@ -653,13 +672,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   Future<void> _startCall({required bool video}) async {
     final calls = ref.read(callServiceProvider);
     await calls.init();
-    await calls.startCall(
+    if (!mounted || calls.isBusy) return;
+    // Open the call screen straight away; setting up keys and the camera takes a moment. A
+    // failure ends the call with a reason, which the call screen shows.
+    calls.startCall(
       conversationId: widget.conversationId,
       peerUserId: widget.otherUserId,
       peerDeviceId: widget.otherDeviceId,
       video: video,
     );
-    if (!mounted) return;
     Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => CallScreen(
           service: calls, title: widget.title, peerUserId: widget.otherUserId),
@@ -944,7 +965,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     // Acknowledge the other side's messages now that they're on screen.
                     _ackIncoming(msgs, me);
                     // Mirror shared media/links into the private vault.
-                    _autoSaveToVault(msgs);
+                    _autoSaveToVault(msgs, me);
 
                     return ListView.builder(
                       controller: _scroll,

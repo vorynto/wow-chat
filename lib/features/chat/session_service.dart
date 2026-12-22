@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:libsignal_protocol_dart/libsignal_protocol_dart.dart';
 
+import '../../core/crypto/e2e_service.dart';
 import '../../core/supabase/supabase_service.dart';
 
 /// Establishes a Signal (X3DH) session with a recipient device by fetching their published
@@ -18,9 +19,18 @@ class SessionService {
   /// Ensure a session exists with [userId]'s [deviceId]. Idempotent: no-op if one exists.
   Future<SignalProtocolAddress> ensureSession(String userId, String deviceId) async {
     final address = addressFor(userId, deviceId);
-    final exists = await _store.containsSession(address);
-    if (exists) return address;
+    if (await _store.containsSession(address)) return address;
+    // Building a session writes the same store the ratchet uses, so take the same lock.
+    return E2EService.ratchetLock.run(() async {
+      if (await _store.containsSession(address)) return address;
+      return _buildSession(address, userId, deviceId);
+    });
+  }
 
+  static const _netTimeout = Duration(seconds: 15);
+
+  Future<SignalProtocolAddress> _buildSession(
+      SignalProtocolAddress address, String userId, String deviceId) async {
     final db = _supabase.client;
 
     // Identity + signed prekey.
@@ -29,21 +39,18 @@ class SessionService {
         .select()
         .eq('user_id', userId)
         .eq('device_id', deviceId)
-        .single();
+        .single()
+        .timeout(_netTimeout);
 
-    // Grab and consume one unused one-time prekey (best-effort; sessions still work without).
-    final otp = await db
-        .from('one_time_prekeys')
-        .select()
-        .eq('user_id', userId)
-        .eq('device_id', deviceId)
-        .eq('consumed', false)
-        .limit(1)
-        .maybeSingle();
-
-    if (otp != null) {
-      await db.from('one_time_prekeys').update({'consumed': true}).eq('id', otp['id']);
-    }
+    // Claim one unused one-time prekey. The RPC marks it used atomically, so no two senders get
+    // the same one (a device deletes a prekey after first use). If the claim fails we go without:
+    // sessions still work from the signed prekey alone, whereas a reused prekey never decrypts.
+    Map<String, dynamic>? otp;
+    try {
+      final claimed = await db.rpc('claim_prekey',
+          params: {'p_user': userId, 'p_device': deviceId}).timeout(_netTimeout);
+      if (claimed is List && claimed.isNotEmpty) otp = claimed.first as Map<String, dynamic>;
+    } catch (_) {}
 
     final bundle = PreKeyBundle(
       dk['registration_id'] as int,

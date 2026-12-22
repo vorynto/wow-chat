@@ -41,6 +41,7 @@ Future<void> main() async {
     // so chat history is complete even without a fresh password login. Best-effort/background.
     if (BackupService.instance.isUnlocked) {
       unawaited(BackupService.instance.syncMessagesFromBackup());
+      unawaited(BackupService.instance.syncVault());
     }
     // Watch for incoming chat messages and surface disguised To-Do notifications.
     MessageNotifier.instance.start();

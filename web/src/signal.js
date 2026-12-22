@@ -205,18 +205,12 @@ async function _buildSession(userId, deviceStr) {
     .maybeSingle();
   if (!dk) throw new Error('no device keys for peer');
 
-  // Consume one unused one-time prekey.
-  const { data: otps } = await supa
-    .from('one_time_prekeys')
-    .select('id, prekey_id, prekey_pub')
-    .eq('user_id', userId)
-    .eq('device_id', deviceStr)
-    .eq('consumed', false)
-    .limit(1);
+  // Claim one unused one-time prekey; the RPC makes sure no two senders get the same one (a device
+  // deletes a prekey after first use). Without one the session still works from the signed prekey.
+  const { data: otps } = await supa.rpc('claim_prekey', { p_user: userId, p_device: deviceStr });
   let preKey;
   if (otps && otps.length) {
     preKey = { keyId: otps[0].prekey_id, publicKey: b64.dec(otps[0].prekey_pub) };
-    await supa.from('one_time_prekeys').update({ consumed: true }).eq('id', otps[0].id);
   }
 
   const bundle = {

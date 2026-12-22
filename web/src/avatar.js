@@ -25,7 +25,8 @@ export async function myUserId() {
 
 /** Set (or clear, with b64=null) the signed-in user's avatar. */
 export async function setMyAvatar(b64) {
-  await supa.rpc('set_avatar', { p_b64: b64 });
+  const { error } = await supa.rpc('set_avatar', { p_b64: b64 });
+  if (error) throw error;
   const uid = await myUserId();
   if (uid) _cache.set(uid, b64 || '');
 }
