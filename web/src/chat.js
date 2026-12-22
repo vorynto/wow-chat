@@ -3,6 +3,8 @@ import {
   ensureRegistered, peerDevice, encryptFor, decryptFrom,
 } from './signal.js';
 import { syncMessagesFromBackup, backupMessage } from './backup.js';
+import { avatarNode } from './avatar.js';
+import { openSettings } from './settings.js';
 import { app, renderTodo, escapeHtml, toast, showModal, setChatOpen, LS } from './app.js';
 import { encryptMedia, uploadMedia, fetchMedia, mimeFor, isImage, isVideo } from './media.js';
 import { openVault } from './vault.js';
@@ -44,6 +46,7 @@ async function renderConversations() {
   const root = document.createElement('div'); root.className = 'chat';
   root.innerHTML = `
     <div class="bar"><button class="back" id="back">‹</button><div class="title">Chats</div>
+      <button class="back" id="settings" title="Settings">⚙</button>
       <button class="back" id="vault" title="Vault">🗄</button></div>
     <div class="list" id="list"><div class="center">Loading…</div></div>
     <button class="plus" id="plus">✎</button>`;
@@ -52,6 +55,7 @@ async function renderConversations() {
   cleanupOverlays(root);
   root.querySelector('#back').onclick = leaveChatToTodo;
   root.querySelector('#plus').onclick = newChat;
+  root.querySelector('#settings').onclick = () => openSettings(renderConversations);
   root.querySelector('#vault').onclick = () => openVault(me, renderConversations);
 
   const list = root.querySelector('#list');
@@ -66,8 +70,10 @@ async function renderConversations() {
     const peer = await conversationPeer(c.id);
     const el = document.createElement('div'); el.className = 'conv';
     const h = peer ? '@' + peer.handle : 'Chat';
-    el.innerHTML = `<div class="ava">${(peer?.handle || '?').charAt(0).toUpperCase()}</div>
-      <div><div class="nm">${escapeHtml(h)}</div><div class="pv">Encrypted</div></div>`;
+    el.appendChild(avatarNode(peer?.userId || '', peer?.handle || '?', 44));
+    const info = document.createElement('div');
+    info.innerHTML = `<div class="nm">${escapeHtml(h)}</div><div class="pv">Encrypted</div>`;
+    el.appendChild(info);
     el.onclick = () => openConversation(c.id, peer);
     list.appendChild(el);
   }
@@ -116,7 +122,8 @@ async function openConversation(id, peer) {
   root.innerHTML = `
     <div class="bar">
       <button class="back" id="back">‹</button>
-      <div><div class="title">@${escapeHtml(conv.handle)}</div><div class="lock">🔒 end-to-end encrypted</div></div>
+      <span id="peerava"></span>
+      <div style="flex:1;min-width:0"><div class="title">@${escapeHtml(conv.handle)}</div><div class="lock" id="sub">🔒 end-to-end encrypted</div></div>
     </div>
     <div class="messages" id="msgs"><div class="center">Loading…</div></div>
     <div class="composer">
@@ -126,6 +133,9 @@ async function openConversation(id, peer) {
     </div>
     <input type="file" id="file" class="hidden" />`;
   root.querySelector('#back').onclick = renderConversations;
+  if (conv.peerId) root.querySelector('#peerava').replaceWith(avatarNode(conv.peerId, conv.handle, 38));
+  else root.querySelector('#peerava').remove();
+  updateLastSeen(root.querySelector('#sub'));
   const inp = root.querySelector('#inp');
   inp.oninput = () => { inp.style.height = 'auto'; inp.style.height = Math.min(inp.scrollHeight, 120) + 'px'; };
   root.querySelector('#send').onclick = sendCurrent;
@@ -261,6 +271,27 @@ async function sendFile(file) {
   } catch (e) { toast('Send failed: ' + (e.message || e)); }
 }
 function fmtTime(d) { let h = d.getHours() % 12; if (h === 0) h = 12; return `${h}:${String(d.getMinutes()).padStart(2, '0')} ${d.getHours() < 12 ? 'AM' : 'PM'}`; }
+
+// Show the peer's presence in the chat header from memberships.last_seen_at,
+// mirroring the mobile "online / last seen" subtitle.
+async function updateLastSeen(subEl) {
+  if (!subEl || !conv?.peerId) return;
+  try {
+    const { data } = await supa.from('memberships').select('last_seen_at').eq('user_id', conv.peerId).maybeSingle();
+    const ls = data?.last_seen_at;
+    if (!ls) return;
+    const t = new Date(ls);
+    const diff = Date.now() - t.getTime();
+    let label;
+    if (diff < 60000) label = 'online';
+    else {
+      const now = new Date();
+      const sameDay = t.toDateString() === now.toDateString();
+      label = 'last seen ' + (sameDay ? fmtTime(t) : t.toLocaleDateString() + ' ' + fmtTime(t));
+    }
+    subEl.textContent = '🔒 ' + label;
+  } catch (_) {}
+}
 
 async function sendCurrent() {
   const inp = document.querySelector('#inp'); const text = inp.value.trim(); if (!text) return;

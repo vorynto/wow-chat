@@ -251,6 +251,6 @@ async function onboardIfNeeded() {
   await supa.rpc('create_tenant', { p_slug: slug, p_name: handle + "'s space", p_handle: handle });
 }
 
-export { openAuth, onboardIfNeeded, renderTodo, toast, escapeHtml, showModal, app, LS };
+export { openAuth, onboardIfNeeded, renderTodo, toast, escapeHtml, showModal, app, LS, setCode, setPanic };
 export function setChatOpen(v) { chatOpen = v; }
 export function isChatOpen() { return chatOpen; }

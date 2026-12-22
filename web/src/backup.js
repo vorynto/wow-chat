@@ -172,6 +172,34 @@ export async function syncMessagesFromBackup() {
 }
 
 /**
+ * Re-wrap the current data key under a new password (keeps the same DK, so existing
+ * backups stay readable). Call this right after the account password changes.
+ * Mirrors mobile onPasswordChanged. Returns true on success.
+ */
+export async function rewrapBackup(newPassword) {
+  try {
+    if (!newPassword) return false;
+    const s = await ready();
+    const { data: { user } } = await supa.auth.getUser();
+    if (!user) return false;
+    if (!_dk) {
+      // No key in hand — treat as first-time setup under the new password.
+      const r = await ensureBackupIdentity(newPassword);
+      return r === 'ok' || r === 'created';
+    }
+    const { data: row } = await supa.from('backup_keys').select('salt').eq('user_id', user.id).maybeSingle();
+    const salt = row ? new Uint8Array(b64.dec(row.salt)) : s.randombytes_buf(16);
+    const k = await kek(newPassword, salt);
+    const wrapped = await encBlob(_dk, k);
+    const verifier = await encBlob(new TextEncoder().encode(VERIFY), _dk);
+    await supa.from('backup_keys').upsert({
+      user_id: user.id, salt: b64.enc(salt.buffer), wrapped_dk: wrapped, verifier,
+    });
+    return true;
+  } catch (_) { return false; }
+}
+
+/**
  * Back up one message's plaintext for this user (fire-and-forget), so future
  * logins on any device can read it. Mirrors mobile backupMessage.
  */

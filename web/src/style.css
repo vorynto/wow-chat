@@ -103,3 +103,18 @@ input, textarea { font: inherit; }
 .center { display: grid; place-items: center; height: 100%; color: #8a84a0; padding: 24px; text-align: center; }
 .toast { position: fixed; bottom: 90px; left: 50%; transform: translateX(-50%); background: #222; color:#fff;
   padding: 10px 16px; border-radius: 10px; z-index: 60; font-size: 14px; }
+
+/* ───────── Settings screen ───────── */
+.set { padding-bottom: 32px; }
+.set .ssec { padding: 18px 16px 6px; color: #b9a9ff; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
+.set .srow { display: flex; align-items: center; gap: 12px; padding: 13px 16px; border-bottom: 1px solid #201d2c; }
+.set .srow.tap { cursor: pointer; }
+.set .srow.tap:active { background: #201d2c; }
+.set .srow .nm { font-weight: 600; }
+.set .srow .pv { color: #8a84a0; font-size: 13px; margin-top: 2px; }
+.set .srow .chev { color: #6a6482; font-size: 22px; }
+.set .sel { background: #2a2640; color: #e8e6f0; border: 1px solid #3a3550; border-radius: 10px; padding: 7px 10px; font-size: 14px; }
+.sw { width: 46px; height: 28px; border-radius: 999px; background: #3a3550; border: 0; position: relative; padding: 0; cursor: pointer; transition: background .15s; }
+.sw.on { background: var(--violet); }
+.sw span { position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: #fff; transition: left .15s; }
+.sw.on span { left: 21px; }
