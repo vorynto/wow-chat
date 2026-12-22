@@ -239,6 +239,33 @@ class BackupService {
     }
   }
 
+  /// Fetch and decrypt specific backed-up messages by id in a single query, caching any found.
+  /// Returns messageId -> plaintext for those present. Used to recover messages this device
+  /// couldn't Double-Ratchet-decrypt because they were encrypted for ANOTHER of the user's
+  /// devices (e.g. the web app): whichever device could read them uploaded the plaintext here.
+  Future<Map<String, String>> fetchMessages(List<String> messageIds) async {
+    final out = <String, String>{};
+    if (_dk == null || messageIds.isEmpty) return out;
+    final uid = _sb.currentUser?.id;
+    if (uid == null) return out;
+    try {
+      final rows = await _sb.client
+          .from('message_backup')
+          .select('message_id, body_enc')
+          .eq('user_id', uid)
+          .inFilter('message_id', messageIds);
+      for (final r in (rows as List)) {
+        try {
+          final mid = r['message_id'] as String;
+          final plain = utf8.decode(await _dec(r['body_enc'] as String, _dk!));
+          await _cache.put(mid, plain);
+          out[mid] = plain;
+        } catch (_) {}
+      }
+    } catch (_) {}
+    return out;
+  }
+
   // ───────────────────────── vault backup ─────────────────────────
 
   /// Back up a vault item: upload its ciphertext file (if any) + its encrypted metadata.

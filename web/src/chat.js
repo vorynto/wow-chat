@@ -2,7 +2,7 @@ import { supa } from './supa.js';
 import {
   ensureRegistered, peerDevice, encryptFor, decryptFrom,
 } from './signal.js';
-import { syncMessagesFromBackup, backupMessage } from './backup.js';
+import { syncMessagesFromBackup, backupMessage, fetchBackupMessage } from './backup.js';
 import { avatarNode } from './avatar.js';
 import { openSettings } from './settings.js';
 import { app, renderTodo, escapeHtml, toast, showModal, setChatOpen, LS } from './app.js';
@@ -169,7 +169,11 @@ async function toMessage(r) {
       text = await decryptFrom(conv.peerId, conv.peerDev, r.body_enc);
       cachePlain(r.id, text);
       backupMessage(r.id, text); // so this received message survives on any device
-    } catch (_) { text = null; }
+    } catch (_) {
+      // Couldn't decrypt (likely encrypted for another of my devices). Recover the plaintext
+      // from the cloud backup uploaded by whichever device could read it.
+      try { text = await fetchBackupMessage(r.id); } catch (_) { text = null; }
+    }
   }
   let content = null;
   if (text != null) { try { content = JSON.parse(text); } catch (_) { content = { kind: 'text', text }; } }

@@ -200,6 +200,25 @@ export async function rewrapBackup(newPassword) {
 }
 
 /**
+ * Fetch + decrypt one backed-up message by id (caching the result), or null if it isn't
+ * backed up yet. Recovers a message this browser couldn't Signal-decrypt because it was
+ * encrypted for another of the user's devices (e.g. the phone).
+ */
+export async function fetchBackupMessage(messageId) {
+  if (!_dk || !messageId) return null;
+  try {
+    const { data: { user } } = await supa.auth.getUser();
+    if (!user) return null;
+    const { data: row } = await supa
+      .from('message_backup').select('body_enc').eq('user_id', user.id).eq('message_id', messageId).maybeSingle();
+    if (!row) return null;
+    const plain = new TextDecoder().decode(await decBlob(row.body_enc, _dk));
+    try { const c = LS.get('chat.cache', {}); c[messageId] = plain; LS.set('chat.cache', c); } catch (_) {}
+    return plain;
+  } catch (_) { return null; }
+}
+
+/**
  * Back up one message's plaintext for this user (fire-and-forget), so future
  * logins on any device can read it. Mirrors mobile backupMessage.
  */

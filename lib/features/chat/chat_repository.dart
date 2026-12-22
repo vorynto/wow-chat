@@ -316,23 +316,25 @@ class ChatRepository {
         .asyncMap((rows) async {
           await _ensureCrypto();
           final me = _supabase.currentUser!.id;
-          final out = <ChatMessage>[];
-          final seen = <String>{}; // guard against any duplicate row id in a snapshot
           final now = DateTime.now().toUtc();
-          for (final r in rows) {
-            if (!seen.add(r['id'] as String)) continue;
-            try {
-            final id = r['id'] as String;
-            final senderId = r['sender_id'] as String;
-            var failed = false;
 
-            // Hide disappearing messages whose TTL has passed, even if the server cleanup job
-            // hasn't deleted them yet.
+          // First pass: resolve plaintext from the local cache, else try to Double-Ratchet-
+          // decrypt (once). Collect the ids we still couldn't read so we can recover them from
+          // the encrypted backup in a single batched query below.
+          final resolved = <String, String?>{}; // id -> plaintext (null = still unreadable)
+          final rowById = <String, Map<String, dynamic>>{};
+          final order = <String>[];
+          final seen = <String>{};
+          final failedIds = <String>[];
+          for (final r in rows) {
+            final id = r['id'] as String;
+            if (!seen.add(id)) continue;
+            // Hide disappearing messages whose TTL has passed, even if the cleanup job hasn't run.
             final exp = r['expires_at'] == null ? null : DateTime.parse(r['expires_at'] as String);
             if (exp != null && exp.toUtc().isBefore(now)) continue;
-
-            // Read decrypted text from the local cache first; a Double-Ratchet message can be
-            // decrypted only once, so we never re-decrypt.
+            order.add(id);
+            rowById[id] = r;
+            final senderId = r['sender_id'] as String;
             String? text = await _cache.get(id);
             if (text == null && senderId != me) {
               try {
@@ -340,28 +342,47 @@ class ChatRepository {
                 text = await _crypto.e2e.decryptText(address, r['body_enc'] as String);
                 await _cache.put(id, text);
                 BackupService.instance.backupMessage(id, text); // back up received message
-
               } catch (_) {
-                failed = true;
+                // Couldn't decrypt — most often because this message was encrypted for another of
+                // my devices (e.g. after signing in on the web, which becomes the newest device).
+                failedIds.add(id);
               }
             }
-            final content = text == null ? null : MessageContent.parse(text);
-            out.add(ChatMessage(
-              id: id,
-              conversationId: conversationId,
-              senderId: senderId,
-              createdAt: DateTime.parse(r['created_at'] as String),
-              text: content?.text,
-              content: content,
-              mediaPath: r['media_path'] as String?,
-              expiresAt: r['expires_at'] == null ? null : DateTime.parse(r['expires_at'] as String),
-              decryptFailed: failed,
-              deliveredAt: r['delivered_at'] == null ? null : DateTime.parse(r['delivered_at'] as String),
-              readAt: r['read_at'] == null ? null : DateTime.parse(r['read_at'] as String),
-            ));
+            resolved[id] = text;
+          }
+
+          // Recover the unreadable ones from the cloud backup (uploaded by whichever of my devices
+          // could read them). One query for the whole snapshot — only when something failed.
+          if (failedIds.isNotEmpty) {
+            try {
+              final recovered = await BackupService.instance.fetchMessages(failedIds);
+              recovered.forEach((id, plain) => resolved[id] = plain);
+            } catch (_) {}
+          }
+
+          // Second pass: build the messages in order.
+          final out = <ChatMessage>[];
+          for (final id in order) {
+            try {
+              final r = rowById[id]!;
+              final senderId = r['sender_id'] as String;
+              final text = resolved[id];
+              final content = text == null ? null : MessageContent.parse(text);
+              out.add(ChatMessage(
+                id: id,
+                conversationId: conversationId,
+                senderId: senderId,
+                createdAt: DateTime.parse(r['created_at'] as String),
+                text: content?.text,
+                content: content,
+                mediaPath: r['media_path'] as String?,
+                expiresAt: r['expires_at'] == null ? null : DateTime.parse(r['expires_at'] as String),
+                decryptFailed: text == null && senderId != me,
+                deliveredAt: r['delivered_at'] == null ? null : DateTime.parse(r['delivered_at'] as String),
+                readAt: r['read_at'] == null ? null : DateTime.parse(r['read_at'] as String),
+              ));
             } catch (_) {
-              // A single unexpected/malformed row must never take down the whole conversation
-              // (which previously surfaced as a blank chat). Skip it and keep the rest.
+              // A single malformed row must never take down the whole conversation.
               continue;
             }
           }
