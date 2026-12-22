@@ -1,7 +1,9 @@
+import 'dart:convert';
 import 'dart:typed_data';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/backup/backup_service.dart';
+import '../../core/config/device_id.dart';
 import '../../core/crypto/crypto_engine.dart';
 import '../../core/crypto/e2e_service.dart';
 import '../../core/supabase/supabase_service.dart';
@@ -55,6 +57,35 @@ class ChatRepository {
         .limit(1)
         .maybeSingle();
     return row?['device_id'] as String?;
+  }
+
+  /// Every registered device of a user, newest first (capped). Used for fan-out.
+  Future<List<String>> _devicesOf(String userId, {int limit = 10}) async {
+    final rows = await _db
+        .from('device_keys')
+        .select('device_id')
+        .eq('user_id', userId)
+        .order('created_at', ascending: false)
+        .limit(limit);
+    return [for (final r in (rows as List)) r['device_id'] as String];
+  }
+
+  /// The (userId, deviceId) pairs a message should be encrypted for: all of the recipient's
+  /// devices plus all of my OWN other devices (so my other devices can read what I send),
+  /// excluding the device doing the sending. [fallbackDevice] is included if lookups return
+  /// nothing. De-duplicated.
+  Future<List<(String, String)>> _fanoutTargets(
+      String me, String otherUserId, String myDeviceId, String fallbackDevice) async {
+    final targets = <(String, String)>[];
+    final seen = <String>{};
+    void add(String uid, String dev) {
+      if (uid == me && dev == myDeviceId) return; // never encrypt to the sending device
+      if (seen.add(dev)) targets.add((uid, dev));
+    }
+    try { for (final d in await _devicesOf(otherUserId)) add(otherUserId, d); } catch (_) {}
+    try { for (final d in await _devicesOf(me)) add(me, d); } catch (_) {}
+    if (targets.isEmpty && fallbackDevice.isNotEmpty) add(otherUserId, fallbackDevice);
+    return targets;
   }
 
   /// Delete a whole conversation (members + messages cascade) — member-gated RPC.
@@ -128,13 +159,30 @@ class ChatRepository {
     final tenantId = await _supabase.currentTenantId();
 
     final body = content.encode();
-    // Always target the recipient's CURRENT primary device. The chat screen captured a device id
-    // when it opened; if the peer reinstalled since then, that id is stale and the message would
-    // be encrypted to a device they no longer have (so it could never be decrypted). Re-resolving
-    // here sends to their latest device instead.
-    final currentDevice = await primaryDeviceId(otherUserId) ?? otherDeviceId;
-    final address = await _crypto.sessions.ensureSession(otherUserId, currentDevice);
-    final envelope = await _crypto.e2e.encryptText(address, body);
+    // Multi-device fan-out: encrypt a copy for EVERY registered device of the recipient and of
+    // my own other devices, so each can read the message natively (no reliance on the cloud
+    // backup). The envelope is a v2 map {v,s,e}: s = my device id (so the receiver knows which
+    // session to use), e = { deviceId: {t,b} } with one Double-Ratchet ciphertext per device.
+    final myDeviceId = await DeviceId.get();
+    final targets = await _fanoutTargets(me, otherUserId, myDeviceId, otherDeviceId);
+    final envMap = <String, dynamic>{};
+    for (final t in targets) {
+      try {
+        final address = await _crypto.sessions.ensureSession(t.$1, t.$2);
+        final envStr = await _crypto.e2e.encryptText(address, body);
+        envMap[t.$2] = jsonDecode(envStr);
+      } catch (_) {
+        // A single unreachable device must not block the send to the others.
+      }
+    }
+    if (envMap.isEmpty) {
+      // Last resort: at least reach the recipient's current primary device.
+      final currentDevice = await primaryDeviceId(otherUserId) ?? otherDeviceId;
+      final address = await _crypto.sessions.ensureSession(otherUserId, currentDevice);
+      final envStr = await _crypto.e2e.encryptText(address, body);
+      envMap[currentDevice] = jsonDecode(envStr);
+    }
+    final envelope = jsonEncode({'v': 2, 's': myDeviceId, 'e': envMap});
 
     final inserted = await _db.from('messages').insert({
       'tenant_id': tenantId,
@@ -316,6 +364,7 @@ class ChatRepository {
         .asyncMap((rows) async {
           await _ensureCrypto();
           final me = _supabase.currentUser!.id;
+          final myDeviceId = await DeviceId.get();
           final now = DateTime.now().toUtc();
 
           // First pass: resolve plaintext from the local cache, else try to Double-Ratchet-
@@ -336,16 +385,44 @@ class ChatRepository {
             rowById[id] = r;
             final senderId = r['sender_id'] as String;
             String? text = await _cache.get(id);
-            if (text == null && senderId != me) {
+            if (text == null) {
+              final raw = r['body_enc'] as String;
+              Map<String, dynamic>? v2;
               try {
-                final address = await _crypto.sessions.ensureSession(otherUserId, otherDeviceId);
-                text = await _crypto.e2e.decryptText(address, r['body_enc'] as String);
-                await _cache.put(id, text);
-                BackupService.instance.backupMessage(id, text); // back up received message
-              } catch (_) {
-                // Couldn't decrypt — most often because this message was encrypted for another of
-                // my devices (e.g. after signing in on the web, which becomes the newest device).
-                failedIds.add(id);
+                final p = jsonDecode(raw);
+                if (p is Map<String, dynamic> && p['v'] == 2) v2 = p;
+              } catch (_) {}
+              if (v2 != null) {
+                // Multi-device envelope: decrypt the copy addressed to THIS device, using the
+                // sender's device id carried in the envelope.
+                final senderDev = v2['s'] as String?;
+                final e = v2['e'];
+                final mineEnv = (e is Map && e[myDeviceId] != null) ? jsonEncode(e[myDeviceId]) : null;
+                final ownFromThisDevice = senderId == me && senderDev == myDeviceId;
+                if (ownFromThisDevice) {
+                  // My own message from this very device — plaintext lives only in my local cache.
+                } else if (mineEnv != null && senderDev != null) {
+                  try {
+                    final address = await _crypto.sessions.ensureSession(senderId, senderDev);
+                    text = await _crypto.e2e.decryptText(address, mineEnv);
+                    await _cache.put(id, text);
+                    BackupService.instance.backupMessage(id, text);
+                  } catch (_) {
+                    if (senderId != me) failedIds.add(id);
+                  }
+                } else if (senderId != me) {
+                  failedIds.add(id); // not addressed to this device — try the backup
+                }
+              } else if (senderId != me) {
+                // Legacy single-envelope message.
+                try {
+                  final address = await _crypto.sessions.ensureSession(otherUserId, otherDeviceId);
+                  text = await _crypto.e2e.decryptText(address, raw);
+                  await _cache.put(id, text);
+                  BackupService.instance.backupMessage(id, text);
+                } catch (_) {
+                  failedIds.add(id);
+                }
               }
             }
             resolved[id] = text;

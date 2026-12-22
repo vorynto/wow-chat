@@ -164,14 +164,16 @@ async function loadMessages() {
 async function toMessage(r) {
   const mine = r.sender_id === me;
   let text = plainCache()[r.id];
-  if (text == null && !mine) {
+  if (text == null) {
+    // Decrypt the copy addressed to this device (v2 fan-out). Works for peer messages and for
+    // my own messages sent from another device; own messages from THIS browser are already cached.
     try {
-      text = await decryptFrom(conv.peerId, conv.peerDev, r.body_enc);
+      text = await decryptFrom(r.sender_id, conv.peerDev, r.body_enc);
       cachePlain(r.id, text);
-      backupMessage(r.id, text); // so this received message survives on any device
+      if (!mine) backupMessage(r.id, text); // so received messages survive on any device
     } catch (_) {
-      // Couldn't decrypt (likely encrypted for another of my devices). Recover the plaintext
-      // from the cloud backup uploaded by whichever device could read it.
+      // Not decryptable here (encrypted for another device). Recover from the cloud backup that
+      // whichever device could read it uploaded.
       try { text = await fetchBackupMessage(r.id); } catch (_) { text = null; }
     }
   }

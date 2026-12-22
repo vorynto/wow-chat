@@ -239,21 +239,70 @@ export async function peerDevice(userId) {
   return _primaryDevice(userId);
 }
 
-export async function encryptFor(userId, deviceStr, plaintext) {
-  const addr = await _buildSession(userId, deviceStr);
-  const cipher = new SessionCipher(store, addr);
-  const msg = await cipher.encrypt(new TextEncoder().encode(plaintext).buffer);
-  // Envelope matches the mobile app: { t: type, b: base64(serialized) }.
-  return JSON.stringify({ t: msg.type, b: btoa(msg.body) });
+// Every registered device id of a user, newest first (capped). Used for fan-out.
+async function _devicesOf(userId, limit = 10) {
+  const { data } = await supa
+    .from('device_keys').select('device_id')
+    .eq('user_id', userId).order('created_at', { ascending: false }).limit(limit);
+  return (data || []).map((r) => r.device_id);
 }
 
-export async function decryptFrom(userId, deviceStr, envelope) {
-  const addr = new SignalProtocolAddress(userId, devNum(deviceStr));
-  const cipher = new SessionCipher(store, addr);
+/**
+ * Encrypt [plaintext] for EVERY device of the recipient and of my own other devices, so each
+ * can read it natively. Returns a v2 envelope { v, s, e }: s = this device's id (so the reader
+ * knows which session to use), e = { deviceId: { t, b } } — one Double-Ratchet ciphertext per
+ * device. Matches the mobile app's format. [deviceStr] is a last-resort fallback target.
+ */
+export async function encryptFor(userId, deviceStr, plaintext) {
+  const myDev = deviceId();
+  let meId = null;
+  try { const { data: { user } } = await supa.auth.getUser(); meId = user?.id || null; } catch (_) {}
+
+  const targets = [];
+  const seen = new Set();
+  const add = (uid, dev) => { if (uid === meId && dev === myDev) return; if (!seen.has(dev)) { seen.add(dev); targets.push([uid, dev]); } };
+  try { for (const d of await _devicesOf(userId)) add(userId, d); } catch (_) {}
+  if (meId) { try { for (const d of await _devicesOf(meId)) add(meId, d); } catch (_) {} }
+
+  const e = {};
+  for (const [uid, dev] of targets) {
+    try {
+      const addr = await _buildSession(uid, dev);
+      const cipher = new SessionCipher(store, addr);
+      const msg = await cipher.encrypt(new TextEncoder().encode(plaintext).buffer);
+      e[dev] = { t: msg.type, b: btoa(msg.body) };
+    } catch (_) { /* skip an unreachable device */ }
+  }
+  if (Object.keys(e).length === 0) {
+    const addr = await _buildSession(userId, deviceStr);
+    const cipher = new SessionCipher(store, addr);
+    const msg = await cipher.encrypt(new TextEncoder().encode(plaintext).buffer);
+    e[deviceStr] = { t: msg.type, b: btoa(msg.body) };
+  }
+  return JSON.stringify({ v: 2, s: myDev, e });
+}
+
+/**
+ * Decrypt an envelope. [senderUserId] is the message's sender. Handles both the v2 multi-device
+ * format (pick the copy for this device; the sender device id comes from the envelope) and the
+ * legacy single-envelope format (sender device = [deviceStr]).
+ */
+export async function decryptFrom(senderUserId, deviceStr, envelope) {
+  const myDev = deviceId();
   const j = JSON.parse(envelope);
-  const buf = binToBuf(atob(j.b));
+  let env, senderDev;
+  if (j && j.v === 2) {
+    senderDev = j.s;
+    env = (j.e && j.e[myDev]) ? j.e[myDev] : null;
+    if (!env || !senderDev) throw new Error('message not addressed to this device');
+  } else {
+    env = j; senderDev = deviceStr; // legacy
+  }
+  const addr = new SignalProtocolAddress(senderUserId, devNum(senderDev));
+  const cipher = new SessionCipher(store, addr);
+  const buf = binToBuf(atob(env.b));
   let plain;
-  if (j.t === 3) {
+  if (env.t === 3) {
     plain = await cipher.decryptPreKeyWhisperMessage(buf, 'binary');
   } else {
     plain = await cipher.decryptWhisperMessage(buf, 'binary');
