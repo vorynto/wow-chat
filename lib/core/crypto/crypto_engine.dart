@@ -23,12 +23,20 @@ class CryptoEngine {
   SessionService get sessions => _sessions!;
   PersistentSenderKeyStore get senderKeys => _senderKeys!;
 
+  Future<void>? _starting;
+
+  /// Overlapping callers share one build: two stores would each keep their own session state.
   Future<void> ensureReady(SupabaseService supabase) async {
     if (_store != null) return;
-    _store = await SignalStoreFactory.build();
-    _e2e = E2EService(_store!);
-    _sessions = SessionService(supabase, _store!);
+    await (_starting ??= _start(supabase).whenComplete(() => _starting = null));
+  }
+
+  Future<void> _start(SupabaseService supabase) async {
+    final store = await SignalStoreFactory.build();
     _senderKeys = PersistentSenderKeyStore(await EncryptedDb.instance());
+    _e2e = E2EService(store);
+    _sessions = SessionService(supabase, store);
+    _store = store; // last: it marks everything above as ready
   }
 
   /// Drop all cached crypto state. MUST be called after a panic wipe (which deletes the DB and

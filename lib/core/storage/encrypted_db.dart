@@ -2,7 +2,10 @@ import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite_sqlcipher/sqflite.dart';
 
+import '../config/device_id.dart';
+import '../crypto/key_manager.dart';
 import 'secure_store.dart';
+import 'sqlcipher_key_check.dart';
 
 /// Opens the on-device encrypted (SQLCipher) database. The encryption key lives in
 /// Keystore-backed secure storage, so the DB file is useless without the device's Keystore.
@@ -13,12 +16,49 @@ class EncryptedDb {
   EncryptedDb._();
   static Database? _db;
 
-  static Future<Database> instance() async {
-    if (_db != null) return _db!;
-    final dir = await getApplicationDocumentsDirectory();
-    final path = '${dir.path}/wowchat_secure.db';
+  static Future<Database>? _opening;
+
+  /// The open database. Callers that arrive while it is still opening share the same attempt.
+  static Future<Database> instance() async =>
+      _db ?? await (_opening ??= _openOrRepair().whenComplete(() => _opening = null));
+
+  static Future<Database> _openOrRepair() async {
+    try {
+      return _db = await _open();
+    } catch (_) {
+      // The plugin reports a wrong key and passing trouble (disk full, ...) with the same
+      // message. Only proof that the key is wrong may cost the user this database.
+      final key = await SecureStore.instance.databaseKey();
+      if (await sqlCipherKeyFits(await _path(), key) != false) rethrow;
+    }
+    // The saved key doesn't fit this file (see [SecureStore.readOrCreate] for how that happened).
+    // The right key exists nowhere, so the contents are lost and every open would fail forever.
+    // Start clean instead: the backup restores the chats and vault, and with the old Signal state
+    // gone this phone registers as a new device.
+    for (final k in const [
+      KeyManager.identityKeyName,
+      KeyManager.registrationIdName,
+      DeviceId.storageKey,
+    ]) {
+      await SecureStore.instance.delete(k);
+    }
+    // Vault files are encrypted with keys that were only in that database.
+    try {
+      final docs = await getApplicationDocumentsDirectory();
+      final gallery = Directory('${docs.path}/gallery');
+      if (await gallery.exists()) await gallery.delete(recursive: true);
+    } catch (_) {}
+    await wipe();
+    return _db = await _open();
+  }
+
+  static Future<String> _path() async =>
+      '${(await getApplicationDocumentsDirectory()).path}/wowchat_secure.db';
+
+  static Future<Database> _open() async {
+    final path = await _path();
     final key = await SecureStore.instance.databaseKey();
-    _db = await openDatabase(
+    return openDatabase(
       path,
       password: key,
       version: 4,
@@ -52,7 +92,6 @@ class EncryptedDb {
         }
       },
     );
-    return _db!;
   }
 
   // Hidden gallery: one row per imported item. The ciphertext file lives at `path`; the
@@ -68,8 +107,7 @@ class EncryptedDb {
 
   /// Panic wipe: delete the encrypted database file entirely.
   static Future<void> wipe() async {
-    final dir = await getApplicationDocumentsDirectory();
-    final path = '${dir.path}/wowchat_secure.db';
+    final path = await _path();
     await _db?.close();
     _db = null;
     await deleteDatabase(path);

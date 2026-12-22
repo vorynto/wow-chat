@@ -1,7 +1,10 @@
 import 'dart:convert';
 import 'package:libsignal_protocol_dart/libsignal_protocol_dart.dart';
+import '../storage/encrypted_db.dart';
 import '../storage/secure_store.dart';
 import '../supabase/supabase_service.dart';
+import '../util/async_lock.dart';
+import '../config/device_id.dart';
 import 'crypto_engine.dart';
 
 /// Generates and persists the device's Signal identity + prekeys, and publishes the
@@ -13,32 +16,39 @@ class KeyManager {
   final SecureStore _store;
   final SupabaseService _supabase;
 
-  static const _identityKeyName = 'signal_identity_keypair';
-  static const _registrationIdName = 'signal_registration_id';
+  static const identityKeyName = 'signal_identity_keypair';
+  static const registrationIdName = 'signal_registration_id';
 
   static const _signedPreKeyId = 0;
 
   /// Idempotent, self-healing: generates the identity + prekeys on first run, and ALWAYS makes
   /// sure the public bundle is on the server. If a previous publish failed (so other users see
   /// "no registered device"), this re-publishes from the persisted keys next time it runs.
-  Future<void> ensureRegistered({required String deviceId, int oneTimeCount = 100}) async {
-    final hasIdentity = (await _store.read(_identityKeyName)) != null;
+  /// One run at a time, so overlapping calls can't create two identities.
+  Future<void> ensureRegistered({int oneTimeCount = 100}) =>
+      _lock.run(() => _ensureRegistered(oneTimeCount));
+
+  static final _lock = AsyncLock();
+
+  Future<void> _ensureRegistered(int oneTimeCount) async {
+    // Open the database first: if it has to be repaired, that also drops the old identity and
+    // device id, which must be seen here.
+    await EncryptedDb.instance();
+    final deviceId = await DeviceId.get();
+    final hasIdentity = (await _store.read(identityKeyName)) != null;
 
     if (!hasIdentity) {
       final identityKeyPair = generateIdentityKeyPair();
       final registrationId = generateRegistrationId(false);
-      await _store.write(_identityKeyName, base64.encode(identityKeyPair.serialize()));
-      await _store.write(_registrationIdName, registrationId.toString());
-
-      await CryptoEngine.instance.ensureReady(_supabase);
-      final store = CryptoEngine.instance.store;
-      final signedPreKey = generateSignedPreKey(identityKeyPair, _signedPreKeyId);
-      await store.storeSignedPreKey(signedPreKey.id, signedPreKey);
-      for (final pk in generatePreKeys(0, oneTimeCount)) {
-        await store.storePreKey(pk.id, pk);
-      }
-    } else {
-      await CryptoEngine.instance.ensureReady(_supabase);
+      await _store.write(registrationIdName, registrationId.toString());
+      await _store.write(identityKeyName, base64.encode(identityKeyPair.serialize()));
+    }
+    await CryptoEngine.instance.ensureReady(_supabase);
+    final store = CryptoEngine.instance.store;
+    if (!await store.containsSignedPreKey(_signedPreKeyId)) {
+      // First run, or a first run that was interrupted right after saving the identity.
+      await store.storeSignedPreKey(
+          _signedPreKeyId, generateSignedPreKey(await loadIdentity(), _signedPreKeyId));
     }
 
     await _ensurePublished(deviceId: deviceId, oneTimeCount: oneTimeCount);
@@ -60,7 +70,7 @@ class KeyManager {
     if (existing != null) return; // already published
 
     final identityKeyPair = await loadIdentity();
-    final regId = int.tryParse(await _store.read(_registrationIdName) ?? '') ?? generateRegistrationId(false);
+    final regId = int.tryParse(await _store.read(registrationIdName) ?? '') ?? generateRegistrationId(false);
     final store = CryptoEngine.instance.store;
     final signedPreKey = await store.loadSignedPreKey(_signedPreKeyId);
 
@@ -118,7 +128,7 @@ class KeyManager {
   }
 
   Future<IdentityKeyPair> loadIdentity() async {
-    final raw = await _store.read(_identityKeyName);
+    final raw = await _store.read(identityKeyName);
     if (raw == null) throw StateError('No identity key; call ensureRegistered first.');
     return IdentityKeyPair.fromSerialized(base64.decode(raw));
   }

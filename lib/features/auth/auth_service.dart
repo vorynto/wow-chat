@@ -1,7 +1,6 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/backup/backup_service.dart';
-import '../../core/config/device_id.dart';
 import '../../core/crypto/key_manager.dart';
 import '../../core/storage/secure_store.dart';
 import '../../core/supabase/supabase_service.dart';
@@ -89,9 +88,7 @@ class AuthService {
 
   /// After a profile exists, publish this device's Signal key bundle (public keys only).
   Future<void> _afterOnboarding() async {
-    final deviceId = await DeviceId.get();
-    final km = KeyManager(SecureStore.instance, _supabase);
-    await km.ensureRegistered(deviceId: deviceId);
+    await KeyManager(SecureStore.instance, _supabase).ensureRegistered();
   }
 
   /// Called on normal app start when already signed in + onboarded, to make sure keys exist
