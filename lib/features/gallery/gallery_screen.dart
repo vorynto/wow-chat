@@ -13,6 +13,7 @@ import '../../core/storage/app_lock.dart';
 import 'device_media_picker.dart';
 import 'device_media_service.dart';
 import 'gallery_repository.dart';
+import 'vault_importer.dart';
 import 'vault_send.dart';
 
 /// The private Vault: encrypted photos, videos, documents and links. Kept on-device,
@@ -26,12 +27,11 @@ class GalleryScreen extends ConsumerStatefulWidget {
 }
 
 class _GalleryScreenState extends ConsumerState<GalleryScreen> {
-  bool _importing = false;
-
   GalleryRepository get _repo => ref.read(galleryRepositoryProvider);
   final _media = DeviceMediaService();
 
   final _backup = BackupService.instance;
+  final _importer = VaultImporter.instance;
 
   @override
   void initState() {
@@ -126,7 +126,26 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
         },
       );
 
+  Widget _importBanner() => ValueListenableBuilder<VaultImportStatus>(
+        valueListenable: _importer.status,
+        builder: (_, s, __) {
+          if (s.message.isEmpty) return const SizedBox.shrink();
+          return Material(
+            color: Theme.of(context).colorScheme.surfaceContainerHighest,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: Row(children: [
+                Expanded(child: Text(s.message, style: const TextStyle(fontSize: 13))),
+                if (!s.running) TextButton(onPressed: _importer.dismiss, child: const Text('OK')),
+              ]),
+            ),
+          );
+        },
+      );
+
   Future<void> _import() async {
+    // Read now: `ref` is unusable once this screen is gone, and the import may outlive it.
+    final repo = _repo;
     if (!await _media.ensureReadPermission()) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -150,40 +169,40 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
     );
     if (selected == null || selected.isEmpty) return;
 
-    setState(() => _importing = true);
+    await _importer.run(
+      [
+        for (final a in selected)
+          VaultImportSource(
+            assetId: a.id,
+            save: () async {
+              final bytes = await a.originBytes;
+              if (bytes == null || bytes.isEmpty) throw StateError('original not readable');
+              final title = await a.titleAsync;
+              await repo.importBytes(
+                name: title.isEmpty ? '${a.id}.bin' : title,
+                bytes: bytes,
+                type: a.type == AssetType.video ? 'video' : 'image',
+              );
+            },
+          ),
+      ],
+      mayDelete: _mayDeleteOriginals,
+      deleteOriginals: _media.deleteOriginals,
+      onSaved: () => _backup.vaultRevision.value++,
+    );
+  }
+
+  /// Ask for file access only while the vault is on screen. From the background the system
+  /// settings page can't open, and the app-lock hold would never be released.
+  Future<bool> _mayDeleteOriginals() async {
+    final onScreen =
+        mounted && WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    if (!onScreen) return _media.hasAllFilesAccess();
+    AppLockService.instance.beginExternal();
     try {
-      AppLockService.instance.beginExternal();
-      bool canDelete;
-      try {
-        canDelete = await _media.requestAllFilesAccess();
-      } finally {
-        Future.delayed(const Duration(milliseconds: 700), AppLockService.instance.endExternal);
-      }
-      final importedIds = <String>[];
-      for (final a in selected) {
-        final bytes = await a.originBytes;
-        if (bytes == null) continue;
-        final title = await a.titleAsync;
-        await _repo.importBytes(
-          name: title.isEmpty ? '${a.id}.bin' : title,
-          bytes: bytes,
-          type: a.type == AssetType.video ? 'video' : 'image',
-        );
-        importedIds.add(a.id);
-      }
-      if (canDelete) await _media.deleteOriginals(importedIds);
-      _refresh();
-      if (mounted && !canDelete) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('Imported. Enable "All files access" in settings to auto-delete originals.'),
-        ));
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Import failed: $e')));
-      }
+      return await _media.requestAllFilesAccess();
     } finally {
-      if (mounted) setState(() => _importing = false);
+      Future.delayed(const Duration(milliseconds: 700), AppLockService.instance.endExternal);
     }
   }
 
@@ -205,6 +224,7 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
           ),
         ),
         body: Column(children: [
+          _importBanner(),
           _banner(),
           Expanded(
             child: TabBarView(
@@ -219,11 +239,15 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
             ),
           ),
         ]),
-        floatingActionButton: FloatingActionButton(
-          onPressed: _importing ? null : _import,
-          child: _importing
-              ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2))
-              : const Icon(Icons.add_photo_alternate),
+        floatingActionButton: ValueListenableBuilder<VaultImportStatus>(
+          valueListenable: _importer.status,
+          builder: (_, s, __) => FloatingActionButton(
+            onPressed: s.running ? null : _import,
+            child: s.running
+                ? const SizedBox(
+                    height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.add_photo_alternate),
+          ),
         ),
       ),
     );
